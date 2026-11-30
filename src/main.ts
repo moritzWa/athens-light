@@ -15,6 +15,7 @@ import { createReader, type Speech } from "./speech";
 import { mountSpeechControls } from "./speech-controls";
 import { invoke } from "@tauri-apps/api/core";
 import { getCurrentWindow } from "@tauri-apps/api/window";
+import { applyFontSize } from "./font-size";
 import logo from "./athens-logo.svg";
 import "./style.css";
 
@@ -50,6 +51,11 @@ async function renderLauncher() {
   }
 }
 
+async function followFontSize() {
+  applyFontSize(await invoke<number>("font_size"));
+  await getCurrentWindow().listen<number>("font-size", event => applyFontSize(event.payload));
+}
+
 const baseName = (p: string) => p.split("/").pop()!;
 
 // Where "Keep both" puts the version that was in the window, e.g. "note (my edits 2026-11-18 14.30.05).md".
@@ -61,6 +67,7 @@ function copyPath(path: string) {
 }
 
 async function main() {
+  await followFontSize();
   const initial = await invoke<string | null>("initial_path");
   if (!initial) return renderLauncher();
   let path: string = initial;

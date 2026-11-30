@@ -18,11 +18,11 @@ use std::{
 };
 
 use tauri::{
-    menu::{Menu, MenuItem, MenuItemKind},
+    menu::{CheckMenuItem, Menu, MenuItem, MenuItemKind, Submenu},
     AppHandle, Emitter, Manager, RunEvent, TitleBarStyle, WebviewUrl, WebviewWindow,
     WebviewWindowBuilder, WindowEvent,
 };
-use session::{RecentFile, Session};
+use session::{RecentFile, Session, DEFAULT_FONT_SIZE, FONT_SIZES};
 use tauri_plugin_dialog::DialogExt;
 
 static NEXT_WINDOW: AtomicUsize = AtomicUsize::new(0);
@@ -32,6 +32,59 @@ const LAUNCHER_RECENT: usize = 6;
 
 #[derive(Default)]
 struct OpenFiles(Mutex<HashMap<String, String>>);
+
+struct FontSizeItems(Vec<(u32, CheckMenuItem<tauri::Wry>)>);
+
+fn set_font_size(app: &AppHandle, size: u32) {
+    let session = app.state::<Session>();
+    session.set_font_size(size);
+    let size = session.font_size();
+    for (item_size, item) in &app.state::<FontSizeItems>().0 {
+        let _ = item.set_checked(*item_size == size);
+    }
+    for window in app.webview_windows().values() {
+        let _ = window.emit_to(window.label(), "font-size", size);
+    }
+}
+
+fn step_font_size(app: &AppHandle, larger: bool) {
+    let current = app.state::<Session>().font_size();
+    let next = if larger {
+        FONT_SIZES.iter().copied().find(|s| *s > current)
+    } else {
+        FONT_SIZES.iter().rev().copied().find(|s| *s < current)
+    };
+    if let Some(next) = next {
+        set_font_size(app, next);
+    }
+}
+
+fn text_size_menu(app: &AppHandle) -> tauri::Result<(Submenu<tauri::Wry>, Vec<(u32, CheckMenuItem<tauri::Wry>)>)> {
+    let current = app.state::<Session>().font_size();
+    let menu = Submenu::with_id(app, "text-size", "Text Size", true)?;
+    menu.append(&MenuItem::with_id(app, "font-bigger", "Bigger", true, Some("CmdOrCtrl+="))?)?;
+    menu.append(&MenuItem::with_id(app, "font-smaller", "Smaller", true, Some("CmdOrCtrl+-"))?)?;
+    menu.append(&MenuItem::with_id(
+        app,
+        "font-default",
+        format!("Default ({DEFAULT_FONT_SIZE} pt)"),
+        true,
+        Some("CmdOrCtrl+0"),
+    )?)?;
+    menu.append(&tauri::menu::PredefinedMenuItem::separator(app)?)?;
+    let mut items = Vec::new();
+    for size in FONT_SIZES {
+        let item = CheckMenuItem::with_id(app, format!("font-{size}"), format!("{size} pt"), true, size == current, None::<&str>)?;
+        menu.append(&item)?;
+        items.push((size, item));
+    }
+    Ok((menu, items))
+}
+
+#[tauri::command]
+fn font_size(session: tauri::State<Session>) -> u32 {
+    session.font_size()
+}
 
 // NSWindow's represented URL is exposed as AXDocument to accessibility clients
 // such as Cronus. A title alone identifies the name, but not the document path.
@@ -58,6 +111,37 @@ fn publish_document_url(window: &WebviewWindow, path: &std::path::Path) {
     }
     #[cfg(not(target_os = "macos"))]
     let _ = (window, path);
+}
+
+// An overlay title bar without a toolbar gets the compact window buttons, which
+// sit hard against the corner of a macOS 26 window. Hosting an empty toolbar
+// gives the document windows the regular, inset buttons.
+fn use_toolbar_window_controls(window: &WebviewWindow) {
+    #[cfg(target_os = "macos")]
+    {
+        let window = window.clone();
+        let dispatcher = window.clone();
+        let _ = dispatcher.run_on_main_thread(move || {
+            let Ok(native) = window.ns_window() else {
+                return;
+            };
+            let Some(mtm) = objc2::MainThreadMarker::new() else {
+                return;
+            };
+            // Tauri owns the NSWindow; this closure runs on the main thread.
+            let native = unsafe { &*native.cast::<objc2_app_kit::NSWindow>() };
+            use objc2::MainThreadOnly;
+            let name = objc2_foundation::NSString::from_str("AthensLightToolbar");
+            let toolbar = objc2_app_kit::NSToolbar::initWithIdentifier(
+                objc2_app_kit::NSToolbar::alloc(mtm),
+                &name,
+            );
+            native.setToolbar(Some(&toolbar));
+            native.setToolbarStyle(objc2_app_kit::NSWindowToolbarStyle::UnifiedCompact);
+        });
+    }
+    #[cfg(not(target_os = "macos"))]
+    let _ = window;
 }
 
 // Use AppKit's persistent frame storage so positions remain in macOS screen
@@ -161,6 +245,7 @@ fn open_path(app: &AppHandle, path: PathBuf) {
         .hidden_title(true)
         .build();
     if let Ok(window) = window {
+        use_toolbar_window_controls(&window);
         publish_document_url(&window, &path);
         restore_document_frame(&window);
         let handle = app.clone();
@@ -424,13 +509,16 @@ pub fn run() {
             new_file,
             open_file,
             recent_files,
-            open_recent
+            open_recent,
+            font_size
         ])
         .setup(|app| {
             app.manage(Session::load(
                 app.path().app_data_dir()?.join("session.json"),
             ));
             let menu = Menu::default(app.handle())?;
+            let (text_size, size_items) = text_size_menu(app.handle())?;
+            app.manage(FontSizeItems(size_items));
             let new = MenuItem::with_id(app, "new", "New…", true, Some("CmdOrCtrl+N"))?;
             let open = MenuItem::with_id(app, "open", "Open…", true, Some("CmdOrCtrl+O"))?;
             let copy_path = MenuItem::with_id(
@@ -442,10 +530,14 @@ pub fn run() {
             )?;
             for item in menu.items()? {
                 if let MenuItemKind::Submenu(sub) = item {
-                    if sub.text()? == "File" {
-                        sub.insert(&new, 0)?;
-                        sub.insert(&open, 1)?;
-                        sub.insert(&copy_path, 2)?;
+                    match sub.text()?.as_str() {
+                        "File" => {
+                            sub.insert(&new, 0)?;
+                            sub.insert(&open, 1)?;
+                            sub.insert(&copy_path, 2)?;
+                        }
+                        "View" => sub.insert(&text_size, 0)?,
+                        _ => {}
                     }
                 }
             }
@@ -454,7 +546,14 @@ pub fn run() {
                 "new" => create_and_open(app),
                 "open" => pick_and_open(app),
                 "copy-path" => copy_file_path(app),
-                _ => {}
+                "font-bigger" => step_font_size(app, true),
+                "font-smaller" => step_font_size(app, false),
+                "font-default" => set_font_size(app, DEFAULT_FONT_SIZE),
+                id => {
+                    if let Some(size) = id.strip_prefix("font-").and_then(|s| s.parse().ok()) {
+                        set_font_size(app, size);
+                    }
+                }
             });
             Ok(())
         })

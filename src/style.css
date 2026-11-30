@@ -6,6 +6,7 @@
   --line: #e5e5ea;
   --code-bg: #f5f5f7;
   --link: #0a64d8;
+  --font-size: 12pt;
 }
 
 @media (prefers-color-scheme: dark) {
@@ -24,7 +25,7 @@ body {
   margin: 0;
   background: var(--bg);
   color: var(--fg);
-  font: 17px/1.65 -apple-system, BlinkMacSystemFont, "Helvetica Neue", sans-serif;
+  font: var(--font-size)/1.65 -apple-system, BlinkMacSystemFont, "Helvetica Neue", sans-serif;
   -webkit-font-smoothing: antialiased;
 }
 

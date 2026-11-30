@@ -3,13 +3,32 @@ use std::{fs, path::PathBuf, sync::Mutex};
 use serde::{Deserialize, Serialize};
 
 const MAX_RECENT: usize = 30;
+pub const DEFAULT_FONT_SIZE: u32 = 12;
+pub const FONT_SIZES: [u32; 10] = [9, 10, 11, 12, 13, 14, 16, 18, 20, 24];
 
-#[derive(Default, Serialize, Deserialize, PartialEq, Debug)]
+fn default_font_size() -> u32 {
+    DEFAULT_FONT_SIZE
+}
+
+#[derive(Serialize, Deserialize, PartialEq, Debug)]
 struct Saved {
     // Documents that had a window when the app last quit or lost its windows.
     open: Vec<String>,
     // Most recently opened or edited first.
     recent: Vec<String>,
+    // Editor text size in points, as in Google Docs, shared by every window.
+    #[serde(default = "default_font_size")]
+    font_size: u32,
+}
+
+impl Default for Saved {
+    fn default() -> Self {
+        Saved {
+            open: Vec::new(),
+            recent: Vec::new(),
+            font_size: DEFAULT_FONT_SIZE,
+        }
+    }
 }
 
 pub struct Session {
@@ -49,6 +68,19 @@ impl Session {
             if let Err(error) = fs::rename(&tmp, &self.file) {
                 eprintln!("Could not save session: {error}");
             }
+        }
+    }
+
+    pub fn font_size(&self) -> u32 {
+        self.saved.lock().unwrap().font_size
+    }
+
+    pub fn set_font_size(&self, size: u32) {
+        let mut saved = self.saved.lock().unwrap();
+        let size = size.clamp(FONT_SIZES[0], FONT_SIZES[FONT_SIZES.len() - 1]);
+        if saved.font_size != size {
+            saved.font_size = size;
+            self.persist(&saved);
         }
     }
 
@@ -193,6 +225,36 @@ mod tests {
         session.document_opened("/old.md");
         session.document_renamed("/old.md", "/new.md");
         assert_eq!(session.open_documents(), vec!["/new.md".to_string()]);
+    }
+
+    #[test]
+    fn font_size_defaults_and_survives_a_restart() {
+        let dir = scratch("font");
+        let file = dir.join("session.json");
+        let session = Session::load(file.clone());
+        assert_eq!(session.font_size(), DEFAULT_FONT_SIZE);
+        session.set_font_size(18);
+        assert_eq!(Session::load(file).font_size(), 18);
+    }
+
+    #[test]
+    fn font_size_is_kept_within_the_menu_range() {
+        let dir = scratch("font-range");
+        let session = Session::load(dir.join("session.json"));
+        session.set_font_size(400);
+        assert_eq!(session.font_size(), 24);
+        session.set_font_size(1);
+        assert_eq!(session.font_size(), 9);
+    }
+
+    #[test]
+    fn sessions_saved_before_font_size_existed_still_load() {
+        let dir = scratch("legacy");
+        let file = dir.join("session.json");
+        fs::write(&file, r#"{"open":["/a.md"],"recent":[]}"#).unwrap();
+        let session = Session::load(file);
+        assert_eq!(session.open_documents(), vec!["/a.md".to_string()]);
+        assert_eq!(session.font_size(), DEFAULT_FONT_SIZE);
     }
 
     #[test]
