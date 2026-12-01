@@ -51,6 +51,7 @@ Selecting text opens a compact menu for formatting, links, comments, footnotes, 
 
 - **Tables:** insert one with a row and column count. Hovering shows a grip above each column and beside each row (click for insert, delete and remove-table actions) and `+` strips on the right and bottom edges to append a column or row. Drag a column border to resize it. Markdown has no column widths, so resized widths last only while the file is open.
 - **Images:** insert by URL, a path inside the document's folder, or a local file. Chosen files are copied to an `assets` folder beside the document without overwriting existing images. Markdown keeps a relative path, not an app-specific URL.
+- **Captions:** an image's markdown title (`![alt](path "Caption")`) shows as a small caption under the picture. Click it to edit in place, select an image and choose Caption to add one, or fill the Caption field when inserting.
 - **Live refresh:** local raster images and SVGs update when another app changes or replaces them, without reopening or editing the markdown. Referenced files are checked once a second and when the window regains focus.
 - **Copy image:** select an image and choose Copy image to put the bitmap on the macOS clipboard.
 

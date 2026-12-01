@@ -61,6 +61,11 @@ export async function copySelectedImage(editor: Editor) {
   const path = paths.get(editor);
   await invoke("copy_image_to_clipboard", { source: path ? localImagePath(source, path) ?? source : source });
 }
+export function editSelectedImageCaption(editor: Editor) {
+  const selection = editor.state.selection;
+  if (!(selection instanceof NodeSelection) || selection.node.type.name !== "image") return;
+  (editor.view.nodeDOM(selection.from) as HTMLElement | null)?.dispatchEvent(new Event("image-caption-edit"));
+}
 export function setImageDocumentPath(editor: Editor, path: string) {
   paths.set(editor, path);
   editor.view.dispatch(editor.state.tr.setMeta("imageBase", true));
@@ -90,15 +95,69 @@ export const DocumentImage = Image.extend({
       const image = document.createElement("img");
       image.alt = node.attrs.alt ?? "";
       image.draggable = false;
-      if (node.attrs.title) image.title = node.attrs.title;
       // Keep hit testing off the bitmap itself. In WKWebView, hitting the img
       // can activate macOS Live Text instead of selecting the document node.
       const overlay = document.createElement("span");
       overlay.className = "image-selection-overlay";
       overlay.setAttribute("aria-hidden", "true");
-      dom.append(image, overlay);
+      const frame = document.createElement("div");
+      frame.className = "image-frame";
+      frame.append(image, overlay);
+      dom.append(frame);
+      // The title is the Markdown caption. It is plain text, edited in place.
+      let caption: HTMLElement | undefined;
+      const commit = () => {
+        if (!caption) return;
+        const text = (caption.textContent ?? "").replace(/\s+/g, " ").trim();
+        const pos = getPos();
+        if (text === (node.attrs.title ?? "")) {
+          if (!text) { caption.remove(); caption = undefined; }
+          else caption.textContent = text;
+          return;
+        }
+        // Setting the title redraws this view, so the caption is rebuilt from the node.
+        if (typeof pos === "number") editor.view.dispatch(editor.state.tr.setNodeMarkup(pos, undefined, { ...node.attrs, title: text || null }));
+      };
+      const showCaption = (text: string) => {
+        caption = document.createElement("figcaption");
+        caption.className = "image-caption";
+        caption.textContent = text;
+        caption.spellcheck = false;
+        caption.contentEditable = "plaintext-only";
+        if (caption.contentEditable !== "plaintext-only") caption.contentEditable = "true";
+        caption.setAttribute("role", "textbox");
+        caption.setAttribute("aria-label", "Image caption");
+        caption.addEventListener("blur", commit);
+        caption.addEventListener("keydown", event => {
+          // The browser would select the whole document from inside this nested editable.
+          if ((event.metaKey || event.ctrlKey) && !event.altKey && event.key.toLowerCase() === "a" && caption) {
+            event.preventDefault();
+            window.getSelection()?.selectAllChildren(caption);
+            return;
+          }
+          if (event.key === "Enter" || event.key === "Escape") {
+            event.preventDefault();
+            if (event.key === "Escape" && caption) caption.textContent = node.attrs.title ?? "";
+            caption?.blur();
+            editor.view.focus();
+          }
+        });
+        dom.append(caption);
+        return caption;
+      };
+      if (node.attrs.title) showCaption(node.attrs.title);
+      dom.addEventListener("image-caption-edit", () => {
+        const field = caption ?? showCaption("");
+        field.focus();
+        const range = document.createRange();
+        range.selectNodeContents(field);
+        range.collapse(false);
+        const selection = window.getSelection();
+        selection?.removeAllRanges();
+        selection?.addRange(range);
+      });
       const select = (event: PointerEvent) => {
-        if (event.button !== 0) return;
+        if (event.button !== 0 || (event.target as Element).closest(".image-caption")) return;
         event.preventDefault();
         const pos = getPos();
         if (typeof pos !== "number") return;
@@ -130,7 +189,7 @@ export const DocumentImage = Image.extend({
       return {
         dom,
         ignoreMutation: mutation => mutation.type !== "selection",
-        stopEvent: event => ["pointerdown", "mousedown", "click", "dblclick", "dragstart"].includes(event.type),
+        stopEvent: event => !!(event.target as Element | null)?.closest?.(".image-caption") || ["pointerdown", "mousedown", "click", "dblclick", "dragstart"].includes(event.type),
         destroy: () => { listeners?.delete(update); editor.off("transaction", update); dom.removeEventListener("pointerdown", select); },
       };
     };

@@ -3,7 +3,7 @@ import { NodeSelection, TextSelection, type SelectionBookmark } from "@tiptap/pm
 import { closeHistory } from "@tiptap/pm/history";
 import { insertFootnote } from "./footnotes";
 import { externalUrl } from "./link-ui";
-import { copySelectedImage } from "./images";
+import { copySelectedImage, editSelectedImageCaption } from "./images";
 import "./toolbar.css";
 
 type Options = { comment: () => void; canComment: () => boolean; pickImage: () => Promise<string | null> };
@@ -254,10 +254,11 @@ export function mountToolbar(editor: Editor, options: Options) {
     const fields = form("Image", error => {
       const value = source.value.trim();
       if (!value || (/^[a-z][a-z\d+.-]*:/i.test(value) && !/^https?:\/\//i.test(value))) { error.textContent = "Enter an image URL or relative path, or choose a file."; return; }
-      apply(() => { editor.commands.setTextSelection(editor.state.selection.to); editor.commands.setImage({ src: value, alt: alt.value }); });
+      apply(() => { editor.commands.setTextSelection(editor.state.selection.to); editor.commands.setImage({ src: value, alt: alt.value, title: caption.value.trim() || undefined }); });
     });
     const source = field(fields.element, "Image URL or path", "");
     const alt = field(fields.element, "Alternative text", "");
+    const caption = field(fields.element, "Caption", "");
     const choose = document.createElement("button");
     choose.type = "button";
     choose.textContent = "Choose file…";
@@ -288,6 +289,7 @@ export function mountToolbar(editor: Editor, options: Options) {
       imageStatus.textContent = "Could not copy this image. Check that it is available and try again.";
     } finally { copying = false; update(); }
   }, () => !copying);
+  const captionImage = button("Caption", () => { close(); editSelectedImageCaption(editor); }, () => true);
   const table = button("Table", () => {
     if (!open(table, editor.isActive("table") ? "Edit table" : "Insert table", editor.isActive("table") ? "menu" : "dialog")) return;
     if (editor.isActive("table")) {
@@ -321,6 +323,7 @@ export function mountToolbar(editor: Editor, options: Options) {
     const selection = editor.state.selection;
     const selectedImage = selection instanceof NodeSelection && selection.node.type.name === "image";
     copyImage.hidden = !selectedImage;
+    captionImage.hidden = !selectedImage;
     if (!selectedImage) imageStatus.textContent = "";
     const selectedText = selection instanceof TextSelection && !selection.empty && !!editor.state.doc.textBetween(selection.from, selection.to).trim();
     const focused = editor.isFocused || shell.contains(document.activeElement) || panel.contains(document.activeElement);
