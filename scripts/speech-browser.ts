@@ -62,6 +62,8 @@ try {
   await waitWord("Alpha");
   assert.equal(await sentence.getAttribute("data-text"), "Alpha beta gamma delta.");
   await waitWord("beta");
+  assert.match((await page.locator(".speech-progress").textContent()) ?? "", /^\d+%$/, "the bar shows reading progress");
+  assert.equal(await page.getByText("Click a sentence to read from it").count(), 0);
   assert.deepEqual((await calls()).map(call => call.language), ["en"]);
   assert((await calls())[0].text.startsWith("Alpha beta gamma delta. Second sentence here. Third paragraph is short."));
   assert.equal(await writes(), 0, "reading rewrote the document");

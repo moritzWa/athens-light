@@ -11,7 +11,8 @@ export type Synthesize = (text: string, language: Language) => Promise<Speech>;
 
 /** "idle" is ordinary editing. Every other state is reader mode, where a click reads from the word. */
 export type ReaderState = "idle" | "ready" | "loading" | "playing" | "paused";
-export type ReaderView = { state: ReaderState; rate: number; message: string };
+/** `progress` is the share of the current reading already spoken, from 0 to 1. */
+export type ReaderView = { state: ReaderState; rate: number; message: string; progress: number };
 export type Reader = {
   toggle: () => void;
   /** Stops reading and leaves reader mode. */
@@ -108,7 +109,11 @@ export function createReader(
     if (session.paused) return "paused";
     return session.clip && !audio.paused ? "playing" : "loading";
   }
-  const view = (): ReaderView => ({ state: state(), rate, message });
+  function progress() {
+    const word = session && session.word >= 0 ? session.script.words[session.word] : undefined;
+    return word && session ? word.start / Math.max(1, session.script.text.length) : 0;
+  }
+  const view = (): ReaderView => ({ state: state(), rate, message, progress: progress() });
   const emit = () => listeners.forEach(listener => listener(view()));
 
   function setActive(on: boolean) {
@@ -233,6 +238,7 @@ export function createReader(
       const target = documentRange(current.script, word);
       paint({ sentence: documentRange(current.script, sentence), word: target });
       reveal(target.from);
+      emit();
     }
     const remaining = (audio.duration - audio.currentTime) / audio.playbackRate;
     if (!Number.isFinite(remaining) || remaining <= LEAD) prefetch(current, current.index + 1);

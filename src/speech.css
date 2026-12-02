@@ -108,7 +108,8 @@ body.reader-mode .ProseMirror {
   caret-color: transparent;
 }
 
-.speech-hint {
+.speech-progress {
+  min-width: 34px;
   padding: 0 8px 0 6px;
   color: var(--muted);
   white-space: nowrap;

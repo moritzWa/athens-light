@@ -31,16 +31,15 @@ export function mountSpeechControls(reader: Reader) {
   const message = document.createElement("span");
   message.className = "speech-message";
   message.setAttribute("role", "status");
-  // The one thing a new user needs: in reader mode a click reads from the word.
-  const hint = document.createElement("span");
-  hint.className = "speech-hint";
-  hint.textContent = "Click a sentence to read from it";
-  root.append(toggle, slower, rate, faster, exit, hint, message);
+  const progress = document.createElement("span");
+  progress.className = "speech-progress";
+  progress.setAttribute("aria-label", "Reading progress");
+  root.append(toggle, slower, rate, faster, exit, progress, message);
   // Clicking a control must not move the caret out of the document.
   root.addEventListener("mousedown", event => event.preventDefault());
   document.body.append(root);
 
-  function render({ state, rate: speed, message: text }: ReaderView) {
+  function render({ state, rate: speed, message: text, progress: done }: ReaderView) {
     const active = state !== "idle";
     root.hidden = !active && !text;
     for (const element of [toggle, slower, rate, faster, exit]) element.hidden = !active;
@@ -51,7 +50,8 @@ export function mountSpeechControls(reader: Reader) {
     rate.textContent = `${speed.toFixed(1)}×`;
     message.textContent = text;
     message.hidden = !text;
-    hint.hidden = !active || !!text;
+    progress.textContent = `${Math.min(100, Math.floor(done * 100))}%`;
+    progress.hidden = state === "idle" || state === "ready" || !!text;
     root.dataset.state = state;
   }
   render(reader.view());
