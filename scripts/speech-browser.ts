@@ -62,7 +62,7 @@ try {
   await waitWord("Alpha");
   assert.equal(await sentence.getAttribute("data-text"), "Alpha beta gamma delta.");
   await waitWord("beta");
-  assert.match((await page.locator(".speech-progress").textContent()) ?? "", /^\d+%$/, "the bar shows reading progress");
+  assert.match((await page.locator(".speech-progress").textContent()) ?? "", /^\d+% · \d+:\d{2}$/, "the bar shows reading progress and the estimated read time");
   assert.equal(await page.getByText("Click a sentence to read from it").count(), 0);
   assert((await calls()).every(call => call.language === "en"));
   // Every sentence is its own request, so each one is cached on its own.

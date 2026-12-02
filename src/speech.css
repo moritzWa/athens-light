@@ -109,7 +109,7 @@ body.reader-mode .ProseMirror {
 }
 
 .speech-progress {
-  min-width: 34px;
+  min-width: 84px;
   padding: 0 8px 0 6px;
   color: var(--muted);
   font-variant-numeric: tabular-nums;

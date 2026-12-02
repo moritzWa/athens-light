@@ -4,6 +4,7 @@ import { extensions } from "../src/extensions";
 import { buildScript, charAt, documentRange, wordAt, wordIndexAt } from "../src/speech-script";
 import { pieces } from "../src/speech-language";
 import { charStarts, sanitize } from "../src/speech";
+import { clock } from "../src/speech-controls";
 
 const schema = getSchema(extensions);
 const text = (value: string) => ({ type: "text", text: value });
@@ -101,4 +102,11 @@ test("each sentence is its own piece, whatever its neighbours say", () => {
   expect(before).toEqual(["Alpha beta gamma delta.", "Second sentence here.", "Third sentence follows it.", "Fourth one ends."]);
   const edited = spoken("Alpha beta gamma delta, now a much longer opening sentence than before.", "Second sentence here.", "Third sentence follows it.", "Fourth one ends.");
   expect(edited.slice(1)).toEqual(before.slice(1));
+});
+
+test("the read time is shown as m:ss, or h:mm:ss from an hour", () => {
+  expect(clock(0)).toBe("0:00");
+  expect(clock(59.6)).toBe("1:00");
+  expect(clock(204)).toBe("3:24");
+  expect(clock(3725)).toBe("1:02:05");
 });

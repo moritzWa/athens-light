@@ -11,8 +11,8 @@ export type Synthesize = (text: string, language: Language) => Promise<Speech>;
 
 /** "idle" is ordinary editing. Every other state is reader mode, where a click reads from the word. */
 export type ReaderState = "idle" | "ready" | "loading" | "playing" | "paused";
-/** `progress` is the share of the current reading already spoken, from 0 to 1. */
-export type ReaderView = { state: ReaderState; rate: number; message: string; progress: number };
+/** `progress` is the share of the current reading already spoken, from 0 to 1; `total` is its estimated length in seconds at the current speed (0 when nothing is being read). */
+export type ReaderView = { state: ReaderState; rate: number; message: string; progress: number; total: number };
 export type Reader = {
   toggle: () => void;
   /** Stops reading and leaves reader mode. */
@@ -61,6 +61,8 @@ type Session = {
   script: Script;
   pieces: SpeechPiece[];
   clips: Map<number, Promise<Clip>>;
+  /** Length in seconds at 1x of each piece played so far. */
+  lengths: Map<number, number>;
   index: number;
   clip?: Clip;
   word: number;
@@ -115,7 +117,18 @@ export function createReader(
     const word = session && session.word >= 0 ? session.script.words[session.word] : undefined;
     return word && session ? word.start / Math.max(1, session.script.text.length) : 0;
   }
-  const view = (): ReaderView => ({ state: state(), rate, message, progress: progress() });
+  // Pieces already heard have a known length; the rest are estimated at the speed measured on those.
+  function total() {
+    if (!session) return 0;
+    let seconds = 0, chars = 0, unknown = 0;
+    session.pieces.forEach((piece, index) => {
+      const length = session!.lengths.get(index);
+      if (length === undefined) unknown += piece.end - piece.start;
+      else { seconds += length; chars += piece.end - piece.start; }
+    });
+    return (seconds + unknown / (chars ? chars / seconds : SPOKEN_CHARS)) / rate;
+  }
+  const view = (): ReaderView => ({ state: state(), rate, message, progress: progress(), total: total() });
   const emit = () => listeners.forEach(listener => listener(view()));
 
   function setActive(on: boolean) {
@@ -213,6 +226,7 @@ export function createReader(
       audio.src = clip.url;
       await loaded;
       if (session !== current) return;
+      if (Number.isFinite(audio.duration) && audio.duration > 0) current.lengths.set(index, audio.duration);
       current.clip = clip;
       const from = current.pieces[index].start;
       if (char > from) audio.currentTime = clip.starts[char - from] ?? 0;
@@ -296,7 +310,7 @@ export function createReader(
     if (!active) setActive(true);
     channel?.postMessage({ from: instance });
     const ranges = pieces(script.text, script.blocks);
-    const current: Session = { script, pieces: ranges, clips: new Map(), index: 0, word: -1, paused: false, ended: false };
+    const current: Session = { script, pieces: ranges, clips: new Map(), lengths: new Map(), index: 0, word: -1, paused: false, ended: false };
     session = current;
     timer = setInterval(update, 40);
     message = "";

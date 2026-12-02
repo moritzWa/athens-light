@@ -6,6 +6,14 @@ const icons = {
   exit: '<svg viewBox="0 0 20 20"><path d="m5 5 10 10M15 5 5 15"/></svg>',
 };
 
+/** Seconds as m:ss, or h:mm:ss from an hour up. */
+export function clock(seconds: number) {
+  const whole = Math.max(0, Math.round(seconds));
+  const pad = (value: number) => String(value).padStart(2, "0");
+  const hours = Math.floor(whole / 3600);
+  return hours ? `${hours}:${pad(Math.floor(whole / 60) % 60)}:${pad(whole % 60)}` : `${Math.floor(whole / 60)}:${pad(whole % 60)}`;
+}
+
 export function mountSpeechControls(reader: Reader) {
   const root = document.createElement("div");
   root.className = "speech-controls";
@@ -39,7 +47,7 @@ export function mountSpeechControls(reader: Reader) {
   root.addEventListener("mousedown", event => event.preventDefault());
   document.body.append(root);
 
-  function render({ state, rate: speed, message: text, progress: done }: ReaderView) {
+  function render({ state, rate: speed, message: text, progress: done, total }: ReaderView) {
     const active = state !== "idle";
     root.hidden = !active && !text;
     for (const element of [toggle, slower, rate, faster, exit]) element.hidden = !active;
@@ -50,7 +58,8 @@ export function mountSpeechControls(reader: Reader) {
     rate.textContent = `${speed.toFixed(1)}×`;
     message.textContent = text;
     message.hidden = !text;
-    progress.textContent = `${Math.min(100, Math.floor(done * 100))}%`;
+    progress.textContent = `${Math.min(100, Math.floor(done * 100))}% · ${clock(total)}`;
+    progress.title = `Estimated read time at ${speed.toFixed(1)}×`;
     progress.hidden = state === "idle" || state === "ready" || !!text;
     root.dataset.state = state;
   }
