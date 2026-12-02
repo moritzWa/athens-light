@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { Schema, type Node } from "@tiptap/pm/model";
 import { changeRegions, commonPairs, diffDocs, type Change } from "../src/agent-diff";
-import { mergeEdit, QUIET_MS } from "../src/agent-diff-ui";
+import { whenLabel } from "../src/agent-diff-ui";
 
 const schema = new Schema({
   nodes: {
@@ -125,9 +125,11 @@ test("common pairs is a longest common subsequence", () => {
   expect(commonPairs(["a", "b", "c", "d"], ["a", "c", "x", "d"])).toEqual([[0, 0], [2, 1], [3, 3]]);
 });
 
-test("writes close together share one baseline; a quiet gap starts a new edit", () => {
-  const first = mergeEdit(null, "v1", 1000);
-  const second = mergeEdit(first, "v2", 1000 + QUIET_MS - 1);
-  expect(second).toEqual({ baseline: "v1", at: 1000 + QUIET_MS - 1 });
-  expect(mergeEdit(second, "v3", second.at + QUIET_MS)).toEqual({ baseline: "v3", at: second.at + QUIET_MS });
+test("times are labelled with the day when it was not today", () => {
+  const now = new Date(2026, 11, 1, 22, 0).getTime();
+  const at = (day: number, hour: number) => new Date(2026, 11, day, hour, 5).getTime();
+  expect(whenLabel(at(1, 21), now)).toMatch(/^9:05\s?PM$/);
+  expect(whenLabel(at(30 - 29, 9), now)).toMatch(/^9:05\s?AM$/);
+  expect(whenLabel(new Date(2026, 10, 30, 9, 5).getTime(), now)).toMatch(/^yesterday 9:05\s?AM$/);
+  expect(whenLabel(new Date(2026, 10, 20, 9, 5).getTime(), now)).toMatch(/^Nov 20, 9:05\s?AM$/);
 });

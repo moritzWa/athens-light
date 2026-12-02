@@ -4,17 +4,19 @@ import { Plugin, PluginKey } from "@tiptap/pm/state";
 import { Decoration, DecorationSet } from "@tiptap/pm/view";
 import { changeRegions, diffDocs, type Change, type DocDiff } from "./agent-diff";
 import { splitFrontMatter } from "./frontmatter";
+import type { Entry, FileHistory } from "./history";
 
-// Outside writes this close together are one edit: an agent often saves a file many times in a row.
-export const QUIET_MS = 2 * 60_000;
-// The Changes button goes away this long after the last outside write.
-export const EXPIRY_MS = 30 * 60_000;
+// The Changes button shows for this long after the last outside write.
+export const EXPIRY_MS = 24 * 60 * 60_000;
+const MENU_ROWS = 15;
 
-export type OutsideEdit = { baseline: string; at: number };
-
-/** The edit to show after an outside write: it extends the running one, or starts a new one from the text before the write. */
-export function mergeEdit(edit: OutsideEdit | null, baseline: string, now: number): OutsideEdit {
-  return edit && now - edit.at < QUIET_MS ? { baseline: edit.baseline, at: now } : { baseline, at: now };
+/** "9:43 PM", with the day when it was not today. */
+export function whenLabel(at: number, now = Date.now()): string {
+  const time = new Date(at).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+  const day = (ms: number) => new Date(ms).toDateString();
+  if (day(at) === day(now)) return time;
+  if (day(at) === day(now - 24 * 60 * 60_000)) return "yesterday " + time;
+  return new Date(at).toLocaleDateString([], { month: "short", day: "numeric" }) + ", " + time;
 }
 
 export const agentDiffKey = new PluginKey<DecorationSet>("agentDiff");
@@ -67,14 +69,18 @@ function decorate(doc: ProseMirrorNode, changes: Change[]) {
 
 type Options = {
   editor: Editor;
+  history: FileHistory;
   // Saves pending edits first, and throws when that is not possible.
   flush: () => Promise<void>;
   // Whether the file may be edited at all (not for files with syntax the app cannot save).
   canEdit: () => boolean;
 };
 
-/** A Changes button at the top right after another program rewrote the open file. It marks what was added and removed. */
-export function mountAgentDiff(header: HTMLElement, { editor, flush, canEdit }: Options) {
+/**
+ * A Changes button at the top right after another program rewrote the open file. It marks what was
+ * added and removed since then, and a menu reaches back to earlier edits.
+ */
+export function mountAgentDiff(header: HTMLElement, { editor, history, flush, canEdit }: Options) {
   const cluster = document.createElement("div");
   cluster.id = "changes";
   cluster.hidden = true;
@@ -90,15 +96,16 @@ export function mountAgentDiff(header: HTMLElement, { editor, flush, canEdit }: 
     button.addEventListener("click", () => go(delta));
     return button;
   };
+  const since = document.createElement("span");
+  since.className = "changes-since";
   const position = document.createElement("span");
   position.className = "changes-position";
   position.setAttribute("role", "status");
-  nav.append(step("Previous change", "↑", -1), position, step("Next change", "↓", 1));
+  nav.append(since, step("Previous change", "↑", -1), position, step("Next change", "↓", 1));
   const toggle = document.createElement("button");
   toggle.id = "changes-button";
   toggle.type = "button";
   toggle.setAttribute("aria-pressed", "false");
-  toggle.title = "Show what the last outside edit changed (⇧⌘D)";
   const label = document.createElement("span");
   label.textContent = "Changes";
   const added = document.createElement("span");
@@ -106,14 +113,36 @@ export function mountAgentDiff(header: HTMLElement, { editor, flush, canEdit }: 
   const removed = document.createElement("span");
   removed.className = "changes-removed";
   toggle.append(label, added, removed);
-  cluster.append(nav, toggle);
+  const more = document.createElement("button");
+  more.id = "changes-more";
+  more.type = "button";
+  more.textContent = "▾";
+  more.hidden = true;
+  more.title = "Earlier edits";
+  more.setAttribute("aria-label", "Earlier edits");
+  more.setAttribute("aria-haspopup", "menu");
+  more.setAttribute("aria-expanded", "false");
+  cluster.append(nav, toggle, more);
   header.append(cluster);
 
-  let edit: OutsideEdit | null = null;
+  const menu = document.createElement("div");
+  menu.id = "changes-menu";
+  menu.setAttribute("role", "menu");
+  menu.setAttribute("aria-label", "Earlier edits");
+  menu.hidden = true;
+  document.body.append(menu);
+
+  let entries: Entry[] = [];
+  // The edit to compare against, by when it began; the newest one when unset or gone.
+  let selectedAt: number | null = null;
   let diff: DocDiff | null = null;
   let regions: number[] = [];
   let index = 0;
   let open = false;
+  let menuOpen = false;
+  let seq = 0;
+
+  const selected = () => entries.find(entry => entry.at === selectedAt) ?? entries[0];
 
   const parse = (markdown: string) => {
     try {
@@ -124,43 +153,51 @@ export function mountAgentDiff(header: HTMLElement, { editor, flush, canEdit }: 
     }
   };
 
-  function compute() {
-    diff = null;
-    regions = [];
-    if (!edit) return false;
-    const before = parse(edit.baseline);
-    if (!before) return false;
+  /** What changed from the text an entry holds to the document now; null when nothing did. */
+  async function compare(entry: Entry | undefined): Promise<DocDiff | null> {
+    if (!entry) return null;
+    const text = await history.text(entry.before);
+    const before = text === null ? null : parse(splitFrontMatter(text).body);
+    if (!before) return null;
     const result = diffDocs(before, editor.state.doc);
-    if (!result.changes.length) return false;
-    diff = result;
-    regions = changeRegions(editor.state.doc, result.changes);
-    return true;
+    return result.changes.length ? result : null;
   }
 
   const paint = (set: DecorationSet) => editor.view.dispatch(editor.state.tr.setMeta(agentDiffKey, set).setMeta("addToHistory", false));
 
   function render() {
-    const visible = !!diff;
+    const entry = selected();
+    const visible = !!diff && !!entry;
     cluster.hidden = !visible;
     header.classList.toggle("has-changes", visible);
     nav.hidden = !open;
     toggle.setAttribute("aria-pressed", String(open));
-    if (diff) {
+    more.hidden = !visible || entries.length < 2;
+    if (diff && entry) {
       added.textContent = "+" + diff.added;
       removed.textContent = "−" + diff.deleted;
+      toggle.title = "Show what changed since " + whenLabel(entry.at) + " (⇧⌘D)";
+      since.textContent = "since " + whenLabel(entry.at);
     }
     position.textContent = regions.length ? Math.min(index + 1, regions.length) + " of " + regions.length : "";
     header.style.setProperty("--changes-offset", visible ? cluster.offsetWidth + 10 + "px" : "0px");
   }
 
-  /** Recompute against the document as it is now, and redraw if the view is open. */
-  function sync() {
-    if (!compute()) {
-      edit = null;
+  /** Compare again against the document as it is now, and redraw if the view is open. */
+  async function sync() {
+    const mine = ++seq;
+    entries = history.entries();
+    const recent = entries.length > 0 && Date.now() - entries[0].last < EXPIRY_MS;
+    const result = recent ? await compare(selected()) : null;
+    if (mine !== seq) return;
+    diff = result;
+    regions = result ? changeRegions(editor.state.doc, result.changes) : [];
+    if (!result) {
       if (open) close(false);
+      closeMenu();
     } else if (open) {
       editor.setEditable(false, false);
-      paint(decorate(editor.state.doc, diff!.changes));
+      paint(decorate(editor.state.doc, result.changes));
       index = Math.min(index, regions.length - 1);
     }
     render();
@@ -188,49 +225,119 @@ export function mountAgentDiff(header: HTMLElement, { editor, flush, canEdit }: 
   }
 
   async function show() {
-    if (open || !edit) return;
+    if (open) return;
     try {
       await flush();
     } catch {
       return;
     }
-    if (!compute()) {
-      edit = null;
-      render();
-      return;
-    }
+    await sync();
+    if (!diff) return;
     open = true;
     editor.setEditable(false, false);
-    paint(decorate(editor.state.doc, diff!.changes));
+    paint(decorate(editor.state.doc, diff.changes));
     // Start at the first change on or below the top of the window.
     index = Math.max(0, regions.findIndex(pos => editor.view.coordsAtPos(pos).top >= 60));
     reveal(regions[index]);
     render();
   }
 
+  async function choose(entry: Entry) {
+    closeMenu();
+    selectedAt = entry.at;
+    if (open) {
+      await sync();
+      index = 0;
+      if (regions.length) reveal(regions[0]);
+      render();
+    } else await show();
+  }
+
+  function closeMenu() {
+    if (!menuOpen) return;
+    menuOpen = false;
+    menu.hidden = true;
+    more.setAttribute("aria-expanded", "false");
+  }
+
+  async function openMenu() {
+    menuOpen = true;
+    more.setAttribute("aria-expanded", "true");
+    menu.replaceChildren();
+    const rect = cluster.getBoundingClientRect();
+    menu.style.right = Math.max(8, window.innerWidth - rect.right) + "px";
+    menu.hidden = false;
+    const current = selected();
+    const stats = new Map<Entry, HTMLElement>();
+    for (const entry of entries.slice(0, MENU_ROWS)) {
+      const row = document.createElement("button");
+      row.type = "button";
+      row.setAttribute("role", "menuitemradio");
+      row.setAttribute("aria-checked", String(entry === current));
+      const when = document.createElement("span");
+      when.className = "changes-when";
+      when.textContent = "Since " + whenLabel(entry.at);
+      const stat = document.createElement("span");
+      stat.className = "changes-stat";
+      row.append(when, stat);
+      row.addEventListener("click", () => void choose(entry));
+      stats.set(entry, stat);
+      menu.append(row);
+    }
+    for (const [entry, stat] of stats) {
+      const result = await compare(entry);
+      if (!menuOpen) return;
+      if (!result) {
+        stat.textContent = "no change";
+        continue;
+      }
+      stat.replaceChildren();
+      const plus = document.createElement("span");
+      plus.className = "changes-added";
+      plus.textContent = "+" + result.added;
+      const minus = document.createElement("span");
+      minus.className = "changes-removed";
+      minus.textContent = "−" + result.deleted;
+      stat.append(plus, " ", minus);
+    }
+  }
+
   const flip = () => (open ? close() : show());
   toggle.addEventListener("click", () => void flip());
+  more.addEventListener("click", () => (menuOpen ? closeMenu() : void openMenu()));
+  const outside = (event: PointerEvent) => {
+    if (menuOpen && !menu.contains(event.target as Node) && !more.contains(event.target as Node)) closeMenu();
+  };
+  document.addEventListener("pointerdown", outside, true);
 
+  // The button goes away on its own once the last edit is more than a day old.
   const expiry = window.setInterval(() => {
-    if (edit && !open && Date.now() - edit.at > EXPIRY_MS) {
-      edit = null;
-      sync();
-    }
+    if (entries.length && !open && Date.now() - entries[0].last > EXPIRY_MS) void sync();
   }, 30_000);
+  void sync();
 
   return {
     /** The file was rewritten from outside: it held "before", and the window now shows "after". */
-    record(before: string, after: string, now = Date.now()) {
+    async record(before: string, after: string) {
       if (before === after) return;
-      edit = mergeEdit(edit, splitFrontMatter(before).body, now);
-      sync();
+      try {
+        await history.wrote(before, after);
+      } catch (error) {
+        console.warn("Could not record the outside edit", error);
+      }
+      selectedAt = null;
+      await sync();
     },
     isOpen: () => open,
     handleKey(event: KeyboardEvent) {
       const plain = !event.metaKey && !event.ctrlKey && !event.altKey && !event.shiftKey;
       if (event.metaKey && event.shiftKey && !event.altKey && !event.ctrlKey && event.key.toLowerCase() === "d") {
-        if (!edit && !open) return false;
+        if (!diff && !open) return false;
         void flip();
+        return true;
+      }
+      if (menuOpen && event.key === "Escape" && plain) {
+        closeMenu();
         return true;
       }
       if (!open) return false;
@@ -246,7 +353,9 @@ export function mountAgentDiff(header: HTMLElement, { editor, flush, canEdit }: 
     },
     destroy() {
       window.clearInterval(expiry);
+      document.removeEventListener("pointerdown", outside, true);
       cluster.remove();
+      menu.remove();
       header.classList.remove("has-changes");
     },
   };

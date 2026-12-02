@@ -9,6 +9,7 @@ import { mountLinks } from "./link-ui";
 import { mountToolbar } from "./toolbar";
 import { mountCommit, type CommitInfo } from "./commit-ui";
 import { mountAgentDiff } from "./agent-diff-ui";
+import { createHistory } from "./history";
 import { mountTableControls } from "./table-ui";
 import { mountImageReload, setImageDocumentPath } from "./images";
 import { createPathCopiedToast } from "./toast";
@@ -78,6 +79,19 @@ async function main() {
   await getCurrentWindow().listen("path-copied", showPathCopied);
 
   let lastDisk = await invoke<string>("read_file", { path });
+  const history = createHistory({
+    readIndex: () => invoke("history_read_index", { path }),
+    writeIndex: json => invoke("history_write_index", { path, json }),
+    readBlob: hash => invoke("history_read_blob", { path, hash }),
+    writeBlob: (hash, text) => invoke("history_write_blob", { path, hash, text }),
+    prune: keep => invoke("history_prune", { path, keep }),
+  });
+  try {
+    const modified = await invoke<number | null>("file_modified", { path });
+    await history.opened(lastDisk, typeof modified === "number" ? modified : Date.now());
+  } catch (error) {
+    console.warn("Could not read the edit history", error);
+  }
   let { front, body } = splitFrontMatter(lastDisk);
   let timer: number | undefined;
 
@@ -118,6 +132,7 @@ async function main() {
     synced = md;
     lastDisk = md;
     saves++;
+    history.saved(md);
     void commitUi?.refresh();
   }
 
@@ -173,13 +188,14 @@ async function main() {
   void commitUi.refresh();
   const agentDiff = mountAgentDiff(header, {
     editor,
+    history,
     flush: async () => {
       await save();
       if (conflict) throw new Error("The file changed outside Athens Light. Resolve that first.");
     },
     canEdit: () => !unsupportedSyntaxName,
   });
-  editor.on("destroy", () => agentDiff.destroy());
+  editor.on("destroy", () => { agentDiff.destroy(); history.destroy(); });
   const comments = mountComments(editor);
   editor.on("destroy", () => comments.destroy());
   const links = mountLinks(editor, url => invoke("open_url", { url }));
@@ -247,7 +263,8 @@ async function main() {
     synced = serialize();
     restore();
     void commitUi?.refresh();
-    agentDiff.record(before, disk);
+    if (agentDiff.isOpen()) editor.setEditable(false, false);
+    void agentDiff.record(before, disk);
   }
 
   // True when the file changed outside the app and was reloaded or raised a conflict.
@@ -334,9 +351,13 @@ async function main() {
 
   await getCurrentWindow().onCloseRequested(async (e) => {
     if (conflict) return e.preventDefault();
-    if (timer === undefined) return;
+    if (timer === undefined) {
+      await history.flush().catch(() => {});
+      return;
+    }
     e.preventDefault();
     await save();
+    await history.flush().catch(() => {});
     if (!conflict) await getCurrentWindow().destroy();
   });
 }

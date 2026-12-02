@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtemp, writeFile, rm } from "node:fs/promises";
+import { mkdtemp, readFile, writeFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { browserFixture } from "./browser-fixture";
@@ -87,10 +87,68 @@ try {
   assert.equal(await page.locator(".agent-added").count(), 0);
   assert.equal(await editor(page, "editor.isEditable"), true);
 
+  // The edit is remembered: after a restart the button is back and shows the same changes.
+  const url = page.url();
+  const stored = () => page.evaluate((file: string) => JSON.parse(localStorage.getItem("history-index:" + file)!), file);
+  assert.equal((await stored()).entries.length, 1);
+  await page.reload();
+  await page.locator(".ProseMirror").waitFor();
+  await button(page).waitFor({ timeout: 4000 });
+  await button(page).click();
+  await page.locator(".agent-added").first().waitFor();
+  assert.deepEqual(await texts(page, ".agent-added"), ["there", "red", "Mine.", "Brand new idea."]);
+  assert.deepEqual(await texts(page, ".agent-deleted-block"), ["Second paragraph to remove."]);
+  await page.keyboard.press("Escape");
+  assert.equal((await stored()).entries.length, 1, "reopening the file recorded an outside edit that was the app's own");
+
+  // A change made while the app was closed becomes an edit, and the menu reaches back to the earlier one.
+  await page.goto("about:blank");
+  await writeFile(file, (await readFile(file, "utf8")).replace("Brand new idea.", "Brand new idea, edited while closed."));
+  await page.goto(url);
+  await page.locator(".ProseMirror").waitFor();
+  await button(page).waitFor({ timeout: 4000 });
+  assert.equal((await stored()).entries.length, 2);
+  const more = page.locator("#changes-more");
+  await more.waitFor();
+  await more.click();
+  const rows = page.locator("#changes-menu button");
+  await rows.nth(1).locator(".changes-stat").getByText("+9").waitFor();
+  assert.equal(await rows.count(), 2);
+  assert.match((await rows.nth(0).locator(".changes-stat").textContent())!, /\+3\s*−0/);
+  assert.match((await rows.nth(1).locator(".changes-stat").textContent())!, /\+9\s*−6/);
+  assert.equal(await rows.nth(0).getAttribute("aria-checked"), "true");
+  await rows.nth(0).click();
+  await page.locator(".agent-added").first().waitFor();
+  assert.deepEqual(await texts(page, ".agent-added"), [", edited while closed"]);
+  assert.match((await page.locator(".changes-since").textContent())!, /^since \d/);
+  assert.equal(await page.locator("#changes-menu").isVisible(), false);
+
+  // Choosing the older edit while the view is open redraws it from that point.
+  await more.click();
+  await rows.nth(1).click();
+  await page.waitForFunction(() => document.querySelectorAll(".agent-deleted-block").length === 1);
+  assert.deepEqual(await texts(page, ".agent-added"), ["there", "red", "Mine.", "Brand new idea, edited while closed."]);
+  await more.click();
+  await page.keyboard.press("Escape");
+  assert.equal(await page.locator("#changes-menu").isVisible(), false);
+  assert.equal(await page.locator(".agent-added").count() > 0, true, "Escape closed the view as well as the menu");
+  await page.keyboard.press("Escape");
+  assert.equal(await page.locator(".agent-added").count(), 0);
+
+  // A day later the button is gone.
+  await page.addInitScript(() => {
+    const real = Date.now;
+    Date.now = () => real.call(Date) + 25 * 60 * 60 * 1000;
+  });
+  await page.reload();
+  await page.locator(".ProseMirror").waitFor();
+  await page.waitForTimeout(800);
+  assert.equal(await page.locator("#changes").isVisible(), false);
+
   // The view never saves or conflicts.
   assert.equal(await page.locator("#external-conflict").count(), 0);
   assert.deepEqual(errors, []);
-  console.log("Agent diff E2E passed: toggle, marks, read-only view, navigation, burst merge, shortcut, flush before open.");
+  console.log("Agent diff E2E passed: toggle, marks, read-only view, navigation, burst merge, shortcut, flush before open, history across restarts, edits while closed, earlier edits menu, expiry.");
 } finally {
   await fixture.close();
   await rm(directory, { recursive: true, force: true });

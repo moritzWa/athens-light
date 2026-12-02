@@ -125,6 +125,17 @@ export async function browserFixture(source: string, assetDirectory?: string, fi
             state.git.commits.push(args.message);
             state.git.head = state.disk;
           }
+          if (command === "file_modified") return Date.now();
+          // The edit history lives in localStorage, so it survives a page reload the way the app data folder survives a restart.
+          if (command === "history_read_index") return localStorage.getItem("history-index:" + args.path);
+          if (command === "history_write_index") { localStorage.setItem("history-index:" + args.path, args.json); return null; }
+          if (command === "history_read_blob") return localStorage.getItem("history-blob:" + args.path + ":" + args.hash);
+          if (command === "history_write_blob") { localStorage.setItem("history-blob:" + args.path + ":" + args.hash, args.text); return null; }
+          if (command === "history_prune") {
+            const prefix = "history-blob:" + args.path + ":";
+            for (const key of Object.keys(localStorage)) if (key.startsWith(prefix) && !args.keep.includes(key.slice(prefix.length))) localStorage.removeItem(key);
+            return null;
+          }
           if (command === "font_size") return 12;
           if (command === "speech_synthesize") {
             state.speech.push({ text: args.text, language: args.language });

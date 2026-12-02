@@ -34,6 +34,14 @@ pub fn file_version(path: String) -> Option<String> {
     version(Path::new(&path))
 }
 
+// When the file was last written, in milliseconds since the epoch.
+#[tauri::command]
+pub fn file_modified(path: String) -> Option<u64> {
+    let modified = fs::metadata(path).ok()?.modified().ok()?;
+    let since = modified.duration_since(std::time::UNIX_EPOCH).ok()?;
+    Some(since.as_millis() as u64)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

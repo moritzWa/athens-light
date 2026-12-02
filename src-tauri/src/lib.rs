@@ -1,4 +1,5 @@
 mod git;
+mod history;
 mod images;
 mod image_clipboard;
 mod image_versions;
@@ -429,6 +430,7 @@ fn rename_file(
 
     let new_path = target.to_string_lossy().to_string();
     session.document_renamed(&path, &new_path);
+    history::move_history(window.app_handle(), &path, &new_path);
     files
         .0
         .lock()
@@ -496,6 +498,12 @@ pub fn run() {
             read_file,
             image_versions::image_versions,
             image_versions::file_version,
+            image_versions::file_modified,
+            history::history_read_index,
+            history::history_write_index,
+            history::history_read_blob,
+            history::history_write_blob,
+            history::history_prune,
             write_file,
             git::git_status,
             git::git_commit_info,
