@@ -67,12 +67,28 @@ test("a rewritten paragraph between unchanged ones compares word by word", () =>
   expect(deleted(changes)).toEqual(["March after a long delay"]);
 });
 
-test("two paragraphs merged into one show the break as removed", () => {
+test("two paragraphs merged into one: the second is shown removed and its words added", () => {
   const before = doc("First half.", "Second half.");
   const after = doc("First half. Second half.");
   const { changes } = diffDocs(before, after);
-  expect(deleted(changes)).toEqual(["↵"]);
-  expect(added(after, changes)).toEqual([]);
+  expect(deleted(changes)).toEqual(["Second half."]);
+  expect(added(after, changes)).toEqual(["Second half."]);
+});
+
+test("a second round of edits in a longer changed stretch keeps paragraphs apart", () => {
+  const before = doc("First paragraph here.", "Second paragraph to remove.", "Third paragraph with a brown fox.", "Keep.");
+  const after = doc("First paragraph there.", "Third paragraph with a red fox.", "Keep.");
+  const { changes } = diffDocs(before, after);
+  expect(deleted(changes).sort()).toEqual(["Second paragraph to remove.", "brown", "here"].sort());
+  expect(added(after, changes).sort()).toEqual(["red", "there"]);
+});
+
+test("a paragraph rewritten from scratch is one removal and one addition", () => {
+  const before = doc("Keep.", "Entirely different sentence about cats.", "Keep too.");
+  const after = doc("Keep.", "Nothing shared whatsoever remains here.", "Keep too.");
+  const { changes } = diffDocs(before, after);
+  expect(deleted(changes)).toEqual(["Entirely different sentence about cats."]);
+  expect(added(after, changes)).toEqual(["Nothing shared whatsoever remains here."]);
 });
 
 test("case and punctuation changes count", () => {
