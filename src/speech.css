@@ -112,6 +112,8 @@ body.reader-mode .ProseMirror {
   min-width: 34px;
   padding: 0 8px 0 6px;
   color: var(--muted);
+  font-variant-numeric: tabular-nums;
+  text-align: right;
   white-space: nowrap;
 }
 
