@@ -1,0 +1,101 @@
+/* The card has 6px of padding around 6px-radius rows, which gives it a 12px radius. */
+.toc {
+  position: fixed;
+  top: 50%;
+  left: 6px;
+  z-index: 21;
+  transform: translateY(-50%);
+  padding: 14px 10px;
+  font: 13px/1.4 -apple-system, BlinkMacSystemFont, "Helvetica Neue", sans-serif;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.toc[hidden] { display: none; }
+
+.toc-ticks {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  max-height: calc(100vh - 160px);
+  overflow: hidden;
+  transition: opacity 120ms ease;
+}
+
+.toc-tick {
+  height: 2px;
+  width: 16px;
+  border-radius: 1px;
+  background: var(--line);
+}
+.toc-tick[data-depth="1"] { width: 12px; }
+.toc-tick[data-depth="2"] { width: 8px; }
+.toc-tick[data-depth="3"] { width: 6px; }
+.toc-tick.current { background: var(--fg); }
+
+.toc-card {
+  position: absolute;
+  top: 50%;
+  left: 0;
+  box-sizing: border-box;
+  width: 248px;
+  max-height: calc(100vh - 120px);
+  overflow-y: auto;
+  padding: 6px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--bg);
+  box-shadow: 0 4px 16px #00000014, 0 1px 3px #0000000d;
+  opacity: 0;
+  pointer-events: none;
+  transform: translateY(-50%) translateX(-4px);
+  transition: opacity 120ms ease, transform 120ms ease;
+}
+
+.toc:hover .toc-card,
+.toc:focus-within .toc-card {
+  opacity: 1;
+  pointer-events: auto;
+  transform: translateY(-50%);
+}
+.toc:hover .toc-ticks,
+.toc:focus-within .toc-ticks { opacity: 0; }
+
+.toc-item {
+  display: block;
+  width: 100%;
+  padding: 5px 10px 5px calc(10px + var(--indent, 0px));
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  text-align: left;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  cursor: pointer;
+}
+.toc-item[data-depth="1"] { --indent: 14px; }
+.toc-item[data-depth="2"] { --indent: 28px; }
+.toc-item[data-depth="3"] { --indent: 42px; }
+.toc-item:hover { background: var(--code-bg); color: var(--fg); }
+.toc-item.current { color: var(--link); }
+
+.toc-flash {
+  position: absolute;
+  z-index: 19;
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--link) 14%, transparent);
+  pointer-events: none;
+  animation: toc-flash 1600ms ease-out forwards;
+}
+
+@keyframes toc-flash {
+  0%, 50% { opacity: 1; }
+  100% { opacity: 0; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .toc-ticks, .toc-card { transition: none; }
+}

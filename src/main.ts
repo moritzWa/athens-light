@@ -16,6 +16,7 @@ import { createPathCopiedToast } from "./toast";
 import { createReader, type Speech } from "./speech";
 import { mountSpeechControls } from "./speech-controls";
 import { mountFind } from "./find-ui";
+import { mountToc } from "./toc-ui";
 import { invoke } from "@tauri-apps/api/core";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { applyFontSize } from "./font-size";
@@ -207,6 +208,8 @@ async function main() {
   const reader = createReader(editor, { synthesize: (text, language) => invoke<Speech>("speech_synthesize", { text, language }) });
   const find = mountFind(editor);
   editor.on("destroy", () => find.destroy());
+  const toc = mountToc(editor);
+  editor.on("destroy", () => toc.destroy());
   const speechControls = mountSpeechControls(reader);
   editor.on("destroy", () => { speechControls.destroy(); reader.destroy(); });
 
