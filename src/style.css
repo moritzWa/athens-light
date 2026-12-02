@@ -448,3 +448,107 @@ th p {
   border-color: var(--link);
   color: var(--link);
 }
+
+/* What another program changed in the open file: the Changes button and the marks in the text. */
+#changes {
+  position: absolute;
+  right: 14px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+#titlebar.can-commit #changes {
+  right: 96px;
+}
+#changes[hidden],
+.changes-nav[hidden] {
+  display: none;
+}
+#titlebar.has-changes #badge {
+  right: calc(14px + var(--changes-offset, 0px));
+}
+#titlebar.has-changes.can-commit #badge {
+  right: calc(96px + var(--changes-offset, 0px));
+}
+#changes-button,
+.changes-nav button {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 10px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: transparent;
+  color: var(--muted);
+  font: 600 12px/1 -apple-system, BlinkMacSystemFont, "Helvetica Neue", sans-serif;
+  cursor: pointer;
+}
+.changes-nav button {
+  padding: 5px 7px;
+}
+#changes-button:hover,
+.changes-nav button:hover,
+#changes-button[aria-pressed="true"] {
+  background: var(--code-bg);
+  color: var(--fg);
+}
+.changes-added {
+  color: #1f8a3b;
+}
+.changes-removed {
+  color: #d83a3a;
+}
+.changes-nav {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.changes-position {
+  min-width: 52px;
+  text-align: center;
+  font: 12px/1 -apple-system, BlinkMacSystemFont, "Helvetica Neue", sans-serif;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+.agent-added {
+  background: rgba(48, 164, 80, 0.2);
+  border-radius: 3px;
+  -webkit-box-decoration-break: clone;
+  box-decoration-break: clone;
+}
+.agent-deleted,
+.agent-deleted-block {
+  color: #c4343a;
+  background: rgba(216, 58, 58, 0.12);
+  text-decoration: line-through;
+  text-decoration-color: rgba(196, 52, 58, 0.55);
+  border-radius: 3px;
+  user-select: none;
+  -webkit-user-select: none;
+}
+.agent-deleted {
+  margin: 0 0.15em;
+  -webkit-box-decoration-break: clone;
+  box-decoration-break: clone;
+}
+.agent-deleted-block {
+  margin: 0 0 0.8em;
+  padding: 0 2px;
+}
+@media (prefers-color-scheme: dark) {
+  .agent-added {
+    background: rgba(70, 190, 105, 0.24);
+  }
+  .agent-deleted,
+  .agent-deleted-block {
+    color: #ff8a8f;
+    background: rgba(255, 90, 95, 0.16);
+    text-decoration-color: rgba(255, 138, 143, 0.6);
+  }
+  .changes-added {
+    color: #55c773;
+  }
+  .changes-removed {
+    color: #ff7b7f;
+  }
+}
