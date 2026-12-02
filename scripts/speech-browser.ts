@@ -64,8 +64,11 @@ try {
   await waitWord("beta");
   assert.match((await page.locator(".speech-progress").textContent()) ?? "", /^\d+%$/, "the bar shows reading progress");
   assert.equal(await page.getByText("Click a sentence to read from it").count(), 0);
-  assert.deepEqual((await calls()).map(call => call.language), ["en"]);
-  assert((await calls())[0].text.startsWith("Alpha beta gamma delta. Second sentence here. Third paragraph is short."));
+  assert((await calls()).every(call => call.language === "en"));
+  // Every sentence is its own request, so each one is cached on its own.
+  assert.equal((await calls())[0].text, "Alpha beta gamma delta.");
+  await page.waitForFunction(() => (window as any).__fixture.speech.length >= 2, undefined, { timeout: 8000 });
+  assert.equal((await calls())[1].text, "Second sentence here.");
   assert.equal(await writes(), 0, "reading rewrote the document");
 
   // Cmd+S again pauses on the same word, and once more resumes.
@@ -109,6 +112,7 @@ try {
   await page.keyboard.up("Alt");
   await waitWord("Third");
   assert((await calls()).at(-1)!.text.startsWith("Third paragraph"));
+  assert.equal((await calls()).slice(before).filter(call => call.text.startsWith("Alpha")).length, 0, "reading from Third fetched earlier sentences");
   assert.equal(await page.evaluate(() => (document.querySelector(".ProseMirror") as any).editor.state.selection.from), from, "Option+click moved the selection");
 
   // Option+click entered reader mode, where a plain click reads from the word and leaves the caret alone.
@@ -118,9 +122,10 @@ try {
   const gamma = await pointAt("gamma");
   await page.mouse.move(gamma.x, gamma.y);
   await page.waitForFunction(() => document.querySelector(".speech-marks .hover")?.getAttribute("data-text") === "Alpha beta gamma delta.", undefined, { timeout: 5000 });
+  const callsBeforeClick = (await calls()).length;
   await page.mouse.click(gamma.x, gamma.y);
   await waitWord("Alpha");
-  assert((await calls()).at(-1)!.text.startsWith("Alpha beta gamma delta."), "a click in reader mode did not read from the start of the sentence");
+  assert.equal((await calls())[callsBeforeClick].text, "Alpha beta gamma delta.", "a click in reader mode did not read from the start of the sentence");
   assert.equal(await page.locator(".speech-marks .hover[data-text]").count(), 0, "the hover preview stayed on the sentence being read");
   assert.equal(await page.evaluate(() => (document.querySelector(".ProseMirror") as any).editor.state.selection.from), from, "a click in reader mode moved the caret");
 
@@ -170,12 +175,13 @@ try {
   assert.equal(await page.evaluate(() => document.body.classList.contains("reader-mode")), true);
   const pieces = await calls();
   assert(pieces.length >= 2, "expected the long text to be split into pieces");
-  assert.equal(pieces.map(piece => piece.text).join("").trim(), long.split("\n\n").join(" "), "pieces did not cover the text exactly");
+  assert.equal(pieces.map(piece => piece.text).join(" "), long.split("\n\n").join(" "), "pieces did not cover the text exactly");
   assert.equal(await word.count(), 0, "highlight remained after the reading ended");
   const again = await pointAt("Paragraph 5");
+  const callsBeforeAgain = (await calls()).length;
   await page.mouse.click(again.x, again.y);
   await page.waitForFunction(() => document.querySelector(".speech-controls")?.getAttribute("data-state") !== "ready");
-  assert((await calls()).at(-1)!.text.startsWith("Paragraph 5"), "clicking after a reading ended did not start another");
+  assert((await calls())[callsBeforeAgain].text.startsWith("Paragraph 5"), "clicking after a reading ended did not start another");
   await page.keyboard.press("Escape");
   await controls.waitFor({ state: "hidden" });
   assert.deepEqual(errors, []);

@@ -91,3 +91,14 @@ test("language pieces cover the script exactly and switch to German for German s
   expect(ranges.map(range => script.text.slice(range.start, range.end)).join("")).toBe(script.text);
   expect(ranges.map(range => range.language)).toEqual(["en", "de"]);
 });
+
+test("each sentence is its own piece, whatever its neighbours say", () => {
+  const spoken = (...sentences: string[]) => {
+    const script = buildScript(doc(paragraph(sentences.join(" "))));
+    return pieces(script.text, script.blocks).map(range => script.text.slice(range.start, range.end).trimEnd());
+  };
+  const before = spoken("Alpha beta gamma delta.", "Second sentence here.", "Third sentence follows it.", "Fourth one ends.");
+  expect(before).toEqual(["Alpha beta gamma delta.", "Second sentence here.", "Third sentence follows it.", "Fourth one ends."]);
+  const edited = spoken("Alpha beta gamma delta, now a much longer opening sentence than before.", "Second sentence here.", "Third sentence follows it.", "Fourth one ends.");
+  expect(edited.slice(1)).toEqual(before.slice(1));
+});

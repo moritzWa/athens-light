@@ -31,7 +31,12 @@ function detect(text: string): { language: Language; strong: boolean } | undefin
   return { language: result.language, strong: margin >= 0.2 && (result.isReliable() || margin >= 0.5) }
 }
 
-/** Preserve every UTF-16 offset: detection never rewrites the spoken script. */
+/**
+ * One piece per sentence (a sentence over 2000 characters is cut at spaces). Audio is cached per
+ * piece, so a piece must not depend on its neighbours: editing one sentence, or starting to read
+ * from another place, then leaves every other sentence's audio reusable.
+ * Preserve every UTF-16 offset: detection never rewrites the spoken script.
+ */
 export function pieces(text: string, blocks: readonly Range[] = [{ start: 0, end: text.length }]): SpeechPiece[] {
   const sentences = blocks.flatMap((block, index) => {
     const ranges = [...segmenter.segment(text.slice(block.start, block.end))].reduce<Range[]>((ranges, part) => {
@@ -73,19 +78,7 @@ export function pieces(text: string, blocks: readonly Range[] = [{ start: 0, end
           : space > start
             ? space + 1
             : limit - (/[\uD800-\uDBFF]/.test(text[limit - 1]) ? 1 : 0)
-      const previous = ranges.at(-1)
-      const size = Math.min(2000, 200 * 3 ** Math.max(0, ranges.length - 1))
-      if (
-        previous &&
-        previous.language === selected &&
-        previous.end === start &&
-        previous.end - previous.start < size &&
-        end - previous.start <= 2000
-      ) {
-        previous.end = end
-      } else {
-        ranges.push({ start, end, language: selected })
-      }
+      ranges.push({ start, end, language: selected })
       start = end
     }
   }

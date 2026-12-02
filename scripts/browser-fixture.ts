@@ -125,6 +125,7 @@ export async function browserFixture(source: string, assetDirectory?: string, fi
             state.git.commits.push(args.message);
             state.git.head = state.disk;
           }
+          if (command === "font_size") return 12;
           if (command === "speech_synthesize") {
             state.speech.push({ text: args.text, language: args.language });
             if (state.speechError) throw state.speechError;

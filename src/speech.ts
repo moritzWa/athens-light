@@ -34,6 +34,8 @@ const MAX_RATE = 3;
 // Seconds of audio left before the next piece is requested. Speech is billed by
 // the character and most readings stop early, so pieces are fetched just in time.
 const LEAD = 8;
+// Rough speaking speed at 1x, to estimate how much audio a piece that is not fetched yet will hold.
+const SPOKEN_CHARS = 14;
 const MESSAGE_MS = 6000;
 
 /** The start time in seconds of each UTF-16 character of `text`, from Speechify's word marks. */
@@ -175,7 +177,8 @@ export function createReader(
     if (!clip) {
       const range = current.pieces[index];
       const text = current.script.text.slice(range.start, range.end);
-      clip = options.synthesize(sanitize(text), range.language).then(speech => {
+      // The trailing space a sentence carries must not change its cache key.
+      clip = options.synthesize(sanitize(text).trimEnd(), range.language).then(speech => {
         if (current.ended) throw new Error("Stopped");
         const url = URL.createObjectURL(new Blob([decode(speech.audio)], { type: "audio/mpeg" }));
         return { url, starts: charStarts(text, speech.marks) };
@@ -240,8 +243,13 @@ export function createReader(
       reveal(target.from);
       emit();
     }
-    const remaining = (audio.duration - audio.currentTime) / audio.playbackRate;
-    if (!Number.isFinite(remaining) || remaining <= LEAD) prefetch(current, current.index + 1);
+    // Pieces are single sentences, so several are fetched ahead to keep LEAD seconds buffered.
+    const left = (audio.duration - audio.currentTime) / audio.playbackRate;
+    let lead = Number.isFinite(left) ? left : 0;
+    for (let next = current.index + 1; next < current.pieces.length && lead <= LEAD; next++) {
+      prefetch(current, next);
+      lead += (current.pieces[next].end - current.pieces[next].start) / (SPOKEN_CHARS * audio.playbackRate);
+    }
   }
 
   function onEnded() {
