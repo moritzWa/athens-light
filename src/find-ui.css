@@ -1,0 +1,123 @@
+:root {
+  --find-match: rgb(255 212 0 / 0.38);
+  --find-current: rgb(255 140 0 / 0.55);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --find-match: rgb(255 212 0 / 0.28);
+    --find-current: rgb(255 140 0 / 0.6);
+  }
+}
+
+.find-match {
+  border-radius: 3px;
+  background: var(--find-match);
+}
+
+.find-match.find-current {
+  background: var(--find-current);
+}
+
+/* Padding 4px around 6px-radius controls gives the bar a 10px radius. */
+.find-bar {
+  position: fixed;
+  top: 46px;
+  right: 20px;
+  z-index: 28;
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  width: 360px;
+  max-width: calc(100vw - 24px);
+  padding: 4px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--bg);
+  color: var(--fg);
+  box-shadow: 0 4px 16px #00000014, 0 1px 3px #0000000d;
+  font: 13px/1.4 -apple-system, BlinkMacSystemFont, "Helvetica Neue", sans-serif;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.find-bar[hidden] { display: none; }
+
+.find-bar.open { animation: find-in 120ms ease-out; }
+
+@keyframes find-in {
+  from { opacity: 0; transform: translateY(-6px); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .find-bar.open { animation: none; }
+}
+
+.find-field {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  height: 28px;
+  padding: 0 8px;
+  border-radius: 6px;
+  background: var(--code-bg);
+}
+
+.find-field:focus-within { outline: 1.5px solid var(--link); outline-offset: -1.5px; }
+
+.find-input {
+  flex: 1;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  outline: none;
+  background: transparent;
+  color: var(--fg);
+  font: inherit;
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+.find-input::placeholder { color: var(--muted); }
+
+.find-count {
+  flex: none;
+  padding-left: 8px;
+  color: var(--muted);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.find-bar button {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  cursor: pointer;
+}
+
+.find-bar button:hover:not(:disabled) { background: var(--code-bg); color: var(--fg); }
+.find-bar button:disabled { opacity: 0.4; cursor: default; }
+
+.find-bar .find-case { font-size: 12px; font-weight: 600; }
+.find-bar .find-case[aria-pressed="true"] { background: color-mix(in srgb, var(--link) 18%, transparent); color: var(--link); }
+
+.find-bar svg {
+  width: 16px;
+  height: 16px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.6;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}

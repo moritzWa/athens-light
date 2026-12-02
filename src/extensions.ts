@@ -7,6 +7,8 @@ import { CommentMarkdown, HtmlComment, InlineHtmlComment, CommentRangeMark, Comm
 import { FootnoteReference, FootnoteDefinition } from "./footnotes";
 import { FootnoteOrder, UnusedFootnote } from "./footnote-order";
 import { SpeechHighlight } from "./speech-highlight";
+import { AgentDiffHighlight } from "./agent-diff-ui";
+import { Find } from "./find";
 
 export const extensions = [
   StarterKit.configure({ link: { openOnClick: false }, trailingNode: { notAfter: ["footnoteDefinition", "unusedFootnote"] } }),
@@ -20,6 +22,8 @@ export const extensions = [
   UnusedFootnote,
   FootnoteOrder,
   SpeechHighlight,
+  AgentDiffHighlight,
+  Find,
   DocumentImage,
   TaskList,
   TaskItem.configure({ nested: true }),

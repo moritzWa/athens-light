@@ -8,11 +8,13 @@ import { mountComments } from "./comment-ui";
 import { mountLinks } from "./link-ui";
 import { mountToolbar } from "./toolbar";
 import { mountCommit, type CommitInfo } from "./commit-ui";
+import { mountAgentDiff } from "./agent-diff-ui";
 import { mountTableControls } from "./table-ui";
 import { mountImageReload, setImageDocumentPath } from "./images";
 import { createPathCopiedToast } from "./toast";
 import { createReader, type Speech } from "./speech";
 import { mountSpeechControls } from "./speech-controls";
+import { mountFind } from "./find-ui";
 import { invoke } from "@tauri-apps/api/core";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { applyFontSize } from "./font-size";
@@ -100,7 +102,7 @@ async function main() {
   let commitUi: ReturnType<typeof mountCommit> | undefined;
   let saves = 0;
   let knownVersion: string | null | undefined;
-  let conflict: { theirs: string; close: () => void } | undefined;
+  let conflict: { theirs: string; base: string; close: () => void } | undefined;
   const dirty = () => editor.isEditable && (timer !== undefined || serialize() !== synced);
 
   let writing = false;
@@ -138,8 +140,10 @@ async function main() {
   header.append(title);
   document.body.prepend(header);
 
+  let unsupportedSyntaxName: string | null = null;
   function load() {
     const unsupported = loadMarkdown(editor, body);
+    unsupportedSyntaxName = unsupported;
     header.querySelector("#badge")?.remove();
     if (unsupported) {
       const badge = document.createElement("span");
@@ -167,6 +171,15 @@ async function main() {
   });
   editor.on("destroy", () => commitUi?.destroy());
   void commitUi.refresh();
+  const agentDiff = mountAgentDiff(header, {
+    editor,
+    flush: async () => {
+      await save();
+      if (conflict) throw new Error("The file changed outside Athens Light. Resolve that first.");
+    },
+    canEdit: () => !unsupportedSyntaxName,
+  });
+  editor.on("destroy", () => agentDiff.destroy());
   const comments = mountComments(editor);
   editor.on("destroy", () => comments.destroy());
   const links = mountLinks(editor, url => invoke("open_url", { url }));
@@ -176,6 +189,8 @@ async function main() {
   const toolbar = mountToolbar(editor, { comment: comments.add, canComment: comments.canAdd, pickImage: () => invoke<string | null>("pick_image", { path }) });
   editor.on("destroy", () => toolbar.destroy());
   const reader = createReader(editor, { synthesize: (text, language) => invoke<Speech>("speech_synthesize", { text, language }) });
+  const find = mountFind(editor);
+  editor.on("destroy", () => find.destroy());
   const speechControls = mountSpeechControls(reader);
   editor.on("destroy", () => { speechControls.destroy(); reader.destroy(); });
 
@@ -221,7 +236,8 @@ async function main() {
     input.addEventListener("blur", () => finish(true));
   });
 
-  function accept(disk: string) {
+  // `before` is what the file held before the outside write, when lastDisk no longer says.
+  function accept(disk: string, before = lastDisk) {
     window.clearTimeout(timer);
     timer = undefined;
     lastDisk = disk;
@@ -231,6 +247,7 @@ async function main() {
     synced = serialize();
     restore();
     void commitUi?.refresh();
+    agentDiff.record(before, disk);
   }
 
   // True when the file changed outside the app and was reloaded or raised a conflict.
@@ -249,8 +266,9 @@ async function main() {
       conflict.theirs = disk;
       lastDisk = disk;
     } else if (dirty()) {
+      const base = lastDisk;
       lastDisk = disk;
-      conflict = { theirs: disk, close: showConflict(document, choice => void resolve(choice)) };
+      conflict = { theirs: disk, base, close: showConflict(document, choice => void resolve(choice)) };
     } else {
       accept(disk);
     }
@@ -272,7 +290,7 @@ async function main() {
         await write();
       } else {
         if (choice === "both") await invoke("write_file", { path: copyPath(path), content: serialize() });
-        accept(current.theirs);
+        accept(current.theirs, current.base);
       }
     } catch (error) {
       console.warn("Could not resolve the external change", error);
@@ -309,7 +327,7 @@ async function main() {
       e.preventDefault();
       save();
       if (!e.repeat) reader.toggle();
-    } else if (reader.handleKey(e)) {
+    } else if (agentDiff.handleKey(e) || reader.handleKey(e)) {
       e.preventDefault();
     }
   });
