@@ -8,6 +8,7 @@ const schema = new Schema({
     doc: { content: "block+" },
     paragraph: { group: "block", content: "inline*" },
     heading: { group: "block", content: "inline*" },
+    image: { group: "block", atom: true, attrs: { src: {}, alt: { default: "" }, title: { default: null } } },
     text: { group: "inline" },
   },
 });
@@ -132,4 +133,30 @@ test("times are labelled with the day when it was not today", () => {
   expect(whenLabel(at(30 - 29, 9), now)).toMatch(/^9:05\s?AM$/);
   expect(whenLabel(new Date(2026, 10, 30, 9, 5).getTime(), now)).toMatch(/^yesterday 9:05\s?AM$/);
   expect(whenLabel(new Date(2026, 10, 20, 9, 5).getTime(), now)).toMatch(/^Nov 20, 9:05\s?AM$/);
+});
+
+const image = (src: string, alt = "") => schema.node("image", { src, alt });
+const withImages = (...blocks: Node[]) => schema.node("doc", null, blocks);
+const para = (text: string) => schema.node("paragraph", null, [schema.text(text)]);
+
+test("a deleted image is one block change placed before what follows it", () => {
+  const before = withImages(para("Keep one."), image("a.png", "A chart"), para("Keep two."));
+  const after = withImages(para("Keep one."), para("Keep two."));
+  const result = diffDocs(before, after);
+  expect(result.changes).toEqual([{ kind: "deleted", pos: after.child(0).nodeSize, text: "A chart", block: true, image: { src: "a.png", alt: "A chart" } }]);
+  expect(result.deleted).toBe(1);
+});
+
+test("an added image is marked whole", () => {
+  const before = withImages(para("Keep one."), para("Keep two."));
+  const after = withImages(para("Keep one."), image("a.png"), para("Keep two."));
+  const start = after.child(0).nodeSize;
+  expect(diffDocs(before, after).changes).toEqual([{ kind: "added", from: start, to: start + 1, block: true }]);
+});
+
+test("swapping one image for another is a deletion and an addition, an unchanged image is nothing", () => {
+  const same = withImages(para("One."), image("a.png"));
+  expect(diffDocs(same, same).changes).toEqual([]);
+  const result = diffDocs(withImages(image("a.png")), withImages(image("b.png")));
+  expect(result.changes.map(c => c.kind).sort()).toEqual(["added", "deleted"]);
 });

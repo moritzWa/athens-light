@@ -526,6 +526,24 @@ th p {
   user-select: none;
   -webkit-user-select: none;
 }
+.agent-added-image {
+  border-radius: 3px;
+  box-shadow: 0 0 0 3px rgba(48, 164, 80, 0.45);
+}
+.agent-deleted-image {
+  display: block;
+  width: fit-content;
+  max-width: 100%;
+  text-decoration: none;
+}
+.agent-deleted-image img {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  opacity: 0.55;
+  outline: 3px solid rgba(216, 58, 58, 0.55);
+  border-radius: 3px;
+}
 .agent-deleted {
   margin: 0 0.15em;
   -webkit-box-decoration-break: clone;

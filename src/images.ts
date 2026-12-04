@@ -71,6 +71,15 @@ export function setImageDocumentPath(editor: Editor, path: string) {
   editor.view.dispatch(editor.state.tr.setMeta("imageBase", true));
 }
 
+/** The address an image's source loads from in the window, or null when it cannot be resolved. */
+export function imageUrl(editor: Editor, source: string): string | null {
+  const path = paths.get(editor);
+  try {
+    const local = path ? localImagePath(source, path) : null;
+    return local ? convertFileSrc(local) : source;
+  } catch { return null; }
+}
+
 export function localImagePath(source: string, documentPath: string): string | null {
   if (/^(?:https?:|data:|blob:)/i.test(source)) return null;
   if (/^[a-z][a-z\d+.-]*:/i.test(source) && !source.startsWith("file:")) return null;

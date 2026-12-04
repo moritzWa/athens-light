@@ -9,19 +9,27 @@ const MAX_CELLS = 4_000_000;
 const SAME_PARAGRAPH = 0.4;
 
 export type Change =
-  /** Text that is in the new document. */
-  | { kind: "added"; from: number; to: number }
-  /** Text that only the old document had, drawn at a position of the new one. A block is a whole paragraph. */
-  | { kind: "deleted"; pos: number; text: string; block: boolean };
+  /** Text that is in the new document. A block is a whole image, from just before it to just after it. */
+  | { kind: "added"; from: number; to: number; block?: boolean }
+  /** Text that only the old document had, drawn at a position of the new one. A block is a whole paragraph or image. */
+  | { kind: "deleted"; pos: number; text: string; block: boolean; image?: { src: string; alt: string } };
 
 export type DocDiff = { changes: Change[]; added: number; deleted: number };
 
 type Token = { s: string; from: number; to: number };
-type Block = { text: string; start: number; end: number; before: number; after: number; tokens: Token[] };
+type Block = { text: string; start: number; end: number; before: number; after: number; tokens: Token[]; image?: { src: string; alt: string } };
 
 function blocksOf(doc: ProseMirrorNode): Block[] {
   const blocks: Block[] = [];
   doc.descendants((node, pos) => {
+    if (node.type.name === "image") {
+      const src = String(node.attrs.src ?? "");
+      const alt = String(node.attrs.alt ?? "");
+      // Images stand alone: the same file, caption and alt text on both sides is the same image.
+      const text = "\ufffc" + JSON.stringify([src, alt, node.attrs.title ?? ""]);
+      blocks.push({ text, tokens: [], image: { src, alt }, start: pos, end: pos + node.nodeSize, before: pos, after: pos + node.nodeSize });
+      return false;
+    }
     if (!node.isTextblock) return true;
     // One character per inline atom, so an offset in the text is an offset in the document.
     const text = node.textBetween(0, node.content.size, undefined, "\ufffc");
@@ -69,6 +77,7 @@ export function commonPairs(a: string[], b: string[]): [number, number][] {
 
 /** Share of words two paragraphs have in common, from 0 to 1. */
 function likeness(a: Block, b: Block) {
+  if (a.image || b.image) return a.text === b.text ? 1 : 0;
   if (!a.tokens.length && !b.tokens.length) return 1;
   const spare = new Map<string, number>();
   for (const t of b.tokens) spare.set(t.s, (spare.get(t.s) ?? 0) + 1);
@@ -135,6 +144,11 @@ export function diffDocs(oldDoc: ProseMirrorNode, newDoc: ProseMirrorNode): DocD
     index < newBlocks.length ? newBlocks[index].before : newBlocks.length ? newBlocks[newBlocks.length - 1].after : 0;
 
   function addedTokens(block: Block, tokens: Token[]) {
+    if (block.image) {
+      added++;
+      changes.push({ kind: "added", from: block.before, to: block.after, block: true });
+      return;
+    }
     let current: { from: number; to: number } | null = null;
     const flush = () => {
       if (current) changes.push({ kind: "added", from: block.start + current.from, to: block.start + current.to });
@@ -178,6 +192,11 @@ export function diffDocs(oldDoc: ProseMirrorNode, newDoc: ProseMirrorNode): DocD
       if (step.old !== undefined && step.new !== undefined) compareBlocks(a[step.old], b[step.new]);
       else if (step.old !== undefined) {
         const block = a[step.old];
+        if (block.image) {
+          deleted++;
+          changes.push({ kind: "deleted", pos: blockPos(cursor), text: block.image.alt || block.image.src, block: true, image: block.image });
+          continue;
+        }
         deleted += countWords(block.tokens);
         if (block.text.trim()) changes.push({ kind: "deleted", pos: blockPos(cursor), text: block.text, block: true });
       } else addedTokens(b[step.new!], b[step.new!].tokens);

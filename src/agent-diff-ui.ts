@@ -5,6 +5,7 @@ import { Decoration, DecorationSet } from "@tiptap/pm/view";
 import { changeRegions, diffDocs, type Change, type DocDiff } from "./agent-diff";
 import { splitFrontMatter } from "./frontmatter";
 import type { Entry, FileHistory } from "./history";
+import { imageUrl } from "./images";
 
 // The Changes button shows for this long after the last outside write.
 export const EXPIRY_MS = 24 * 60 * 60_000;
@@ -41,14 +42,17 @@ export const AgentDiffHighlight = Extension.create({
   },
 });
 
-function decorate(doc: ProseMirrorNode, changes: Change[]) {
+function decorate(editor: Editor, changes: Change[]) {
+  const doc = editor.state.doc;
   const size = doc.content.size;
   const list: Decoration[] = [];
   for (const change of changes) {
     if (change.kind === "added") {
-      if (change.from < change.to && change.to <= size) list.push(Decoration.inline(change.from, change.to, { class: "agent-added" }));
+      if (change.from < change.to && change.to <= size) {
+        list.push(change.block ? Decoration.node(change.from, change.to, { class: "agent-added-image" }) : Decoration.inline(change.from, change.to, { class: "agent-added" }));
+      }
     } else if (change.pos <= size) {
-      const { text, block } = change;
+      const { text, block, image } = change;
       list.push(
         Decoration.widget(
           change.pos,
@@ -56,7 +60,22 @@ function decorate(doc: ProseMirrorNode, changes: Change[]) {
             const element = document.createElement(block ? "div" : "span");
             element.className = block ? "agent-deleted-block" : "agent-deleted";
             element.contentEditable = "false";
-            element.textContent = text;
+            if (image) {
+              element.classList.add("agent-deleted-image");
+              const url = imageUrl(editor, image.src);
+              const missing = () => {
+                element.replaceChildren();
+                element.textContent = "Removed image: " + text;
+              };
+              if (url) {
+                const picture = document.createElement("img");
+                picture.alt = image.alt;
+                picture.draggable = false;
+                picture.addEventListener("error", missing);
+                picture.src = url;
+                element.append(picture);
+              } else missing();
+            } else element.textContent = text;
             return element;
           },
           { side: -1, ignoreSelection: true },
@@ -197,7 +216,7 @@ export function mountAgentDiff(header: HTMLElement, { editor, history, flush, ca
       closeMenu();
     } else if (open) {
       editor.setEditable(false, false);
-      paint(decorate(editor.state.doc, result.changes));
+      paint(decorate(editor, result.changes));
       index = Math.min(index, regions.length - 1);
     }
     render();
@@ -235,7 +254,7 @@ export function mountAgentDiff(header: HTMLElement, { editor, history, flush, ca
     if (!diff) return;
     open = true;
     editor.setEditable(false, false);
-    paint(decorate(editor.state.doc, diff.changes));
+    paint(decorate(editor, diff.changes));
     // Start at the first change on or below the top of the window.
     index = Math.max(0, regions.findIndex(pos => editor.view.coordsAtPos(pos).top >= 60));
     reveal(regions[index]);
