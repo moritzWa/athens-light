@@ -35,8 +35,8 @@
   background: transparent;
   cursor: pointer;
 }
-.diff-minimap-added { color: #30b455; }
-.diff-minimap-deleted { color: #e2414b; }
+.diff-minimap-added { color: rgb(48 180 85 / 70%); }
+.diff-minimap-deleted { color: rgb(226 65 75 / 70%); }
 .diff-minimap-marks button:hover,
 .diff-minimap-marks button:focus-visible {
   background: color-mix(in srgb, currentColor 18%, transparent);

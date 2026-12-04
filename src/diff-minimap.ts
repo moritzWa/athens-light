@@ -85,7 +85,7 @@ export function mountDiffMinimap(editor: Editor, navigated: (top: number) => voi
     const edits = dom.querySelectorAll<HTMLElement>(".agent-added, .agent-deleted, .agent-deleted-block, .agent-added-image");
     edits.forEach((edit, index) => {
       const added = edit.matches(".agent-added, .agent-added-image");
-      ctx.fillStyle = added ? "rgba(48, 180, 85, 0.85)" : "rgba(226, 65, 75, 0.85)";
+      ctx.fillStyle = added ? "rgba(48, 180, 85, 0.5)" : "rgba(226, 65, 75, 0.5)";
       for (const rect of edit.getClientRects()) {
         ctx.fillRect((rect.left - bounds.left) * scaleX, (rect.top - bounds.top) * scaleY, Math.max(4, rect.width * scaleX), Math.max(3, rect.height * scaleY));
       }

@@ -45,6 +45,18 @@ try {
   const map = page.getByRole("navigation", { name: "Changes overview" });
   await map.getByRole("button", { name: /Added image/ }).waitFor();
   assert.equal(await map.getByRole("button", { name: /Removed image/ }).count(), 1);
+  // Sample inside each change, where the miniature image shows through the tint.
+  const pixels = await map.evaluate(root => {
+    const canvas = root.querySelector("canvas")!;
+    const ctx = canvas.getContext("2d")!;
+    const scale = canvas.width / canvas.clientWidth;
+    return Array.from(root.querySelectorAll("button"), button => Array.from(ctx.getImageData(
+      Math.round(12 * scale), Math.round((button.offsetTop + button.offsetHeight / 2) * scale), 1, 1,
+    ).data));
+  });
+  assert(pixels[0][0] > pixels[0][1], "removed image marker should be red");
+  assert(pixels[1][1] > pixels[1][0], "added image marker should be green");
+  assert(pixels.every(pixel => pixel[3] >= 140 && pixel[3] <= 180), "both markers should remain translucent over their images");
   if (process.env.DIFF_SCREENSHOT) await page.screenshot({ path: process.env.DIFF_SCREENSHOT, fullPage: true });
   assert.equal(await page.locator(".document-image").count(), 2, "an unchanged image was marked or lost");
   await page.keyboard.press("Escape");
