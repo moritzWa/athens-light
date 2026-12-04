@@ -1,9 +1,11 @@
 import type { Reader, ReaderView } from "./speech";
 
 const icons = {
-  play: '<svg viewBox="0 0 20 20"><path d="M6 4v12l10-6Z"/></svg>',
-  pause: '<svg viewBox="0 0 20 20"><rect x="5" y="4" width="3.5" height="12" rx="1"/><rect x="11.5" y="4" width="3.5" height="12" rx="1"/></svg>',
-  exit: '<svg viewBox="0 0 20 20"><path d="m5 5 10 10M15 5 5 15"/></svg>',
+  play: '<svg viewBox="0 0 20 20" class="speech-play" aria-hidden="true"><path d="M5 4v12l10-6Z" fill="currentColor" stroke-linejoin="round"/></svg>',
+  pause: '<svg viewBox="0 0 20 20" class="speech-pause" aria-hidden="true"><path d="M7 5v10m6-10v10" stroke-width="3"/></svg>',
+  slower: '<svg viewBox="0 0 20 20" aria-hidden="true"><path d="M5 10h10"/></svg>',
+  faster: '<svg viewBox="0 0 20 20" aria-hidden="true"><path d="M5 10h10m-5-5v10"/></svg>',
+  exit: '<svg viewBox="0 0 20 20" aria-hidden="true"><path d="m5 5 10 10M15 5 5 15"/></svg>',
 };
 
 /** Seconds as m:ss, or h:mm:ss from an hour up. */
@@ -30,9 +32,11 @@ export function mountSpeechControls(reader: Reader) {
     element.addEventListener("click", action);
     return element;
   };
-  const toggle = button("Pause", icons.pause, reader.toggle);
-  const slower = button("Slower", "−", reader.slower);
-  const faster = button("Faster", "+", reader.faster);
+  // Don't replace the click target on each progress update. The button owns hit-testing
+  // even if the icon changes while the pointer is down.
+  const toggle = button("Pause", icons.play + icons.pause, reader.toggle);
+  const slower = button("Slower", icons.slower, reader.slower);
+  const faster = button("Faster", icons.faster, reader.faster);
   const exit = button("Exit reader mode", icons.exit, reader.exit);
   const rate = document.createElement("span");
   rate.className = "speech-rate";
@@ -42,7 +46,13 @@ export function mountSpeechControls(reader: Reader) {
   const progress = document.createElement("span");
   progress.className = "speech-progress";
   progress.setAttribute("aria-label", "Reading progress");
-  root.append(toggle, slower, rate, faster, exit, progress, message);
+  const percent = document.createElement("span");
+  const time = document.createElement("span");
+  progress.append(percent, time);
+  const rail = document.createElement("div");
+  rail.className = "speech-rail";
+  rail.append(toggle, faster, rate, slower, exit);
+  root.append(progress, rail, message);
   // Clicking a control must not move the caret out of the document.
   root.addEventListener("mousedown", event => event.preventDefault());
   document.body.append(root);
@@ -50,15 +60,15 @@ export function mountSpeechControls(reader: Reader) {
   function render({ state, rate: speed, message: text, progress: done, total }: ReaderView) {
     const active = state !== "idle";
     root.hidden = !active && !text;
-    for (const element of [toggle, slower, rate, faster, exit]) element.hidden = !active;
+    rail.hidden = !active;
     const label = state === "playing" || state === "loading" ? "Pause" : state === "paused" ? "Resume" : "Read from cursor";
-    toggle.innerHTML = state === "playing" || state === "loading" ? icons.pause : icons.play;
     toggle.setAttribute("aria-label", label);
     toggle.title = label;
     rate.textContent = `${speed.toFixed(1)}×`;
     message.textContent = text;
     message.hidden = !text;
-    progress.textContent = `${Math.min(100, Math.floor(done * 100))}% · ${clock(total)}`;
+    percent.textContent = `${Math.min(100, Math.floor(done * 100))}%`;
+    time.textContent = clock(total);
     progress.title = `Estimated read time at ${speed.toFixed(1)}×`;
     progress.hidden = state === "idle" || state === "ready" || !!text;
     root.dataset.state = state;

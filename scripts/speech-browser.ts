@@ -62,7 +62,8 @@ try {
   await waitWord("Alpha");
   assert.equal(await sentence.getAttribute("data-text"), "Alpha beta gamma delta.");
   await waitWord("beta");
-  assert.match((await page.locator(".speech-progress").textContent()) ?? "", /^\d+% · \d+:\d{2}$/, "the bar shows reading progress and the estimated read time");
+  const progress = await page.locator(".speech-progress span").allTextContents();
+  assert.match(progress.join(" · "), /^\d+% · \d+:\d{2}$/, "the rail shows reading progress and estimated read time");
   assert.equal(await page.getByText("Click a sentence to read from it").count(), 0);
   assert((await calls()).every(call => call.language === "en"));
   // Every sentence is its own request, so each one is cached on its own.
@@ -80,6 +81,40 @@ try {
   await page.keyboard.press("Meta+s");
   await page.getByRole("button", { name: "Pause" }).waitFor();
   await page.waitForFunction(before => document.querySelector(".speech-marks .word")?.getAttribute("data-text") !== before, paused, { timeout: 8000 });
+
+  // Press on the glyph and release after a progress repaint, like a real mouse click.
+  const pauseIcon = await page.getByRole("button", { name: "Pause", exact: true }).locator("svg:visible").boundingBox();
+  assert(pauseIcon);
+  await page.mouse.move(pauseIcon.x + pauseIcon.width * 0.32, pauseIcon.y + pauseIcon.height / 2);
+  await page.mouse.down();
+  const pressedAt = await wordText();
+  await page.waitForFunction(before => {
+    const text = document.querySelector(".speech-marks .word")?.getAttribute("data-text");
+    return text && text !== before;
+  }, pressedAt, { timeout: 8000 });
+  await page.mouse.up();
+  assert.equal(await controls.getAttribute("data-state"), "paused", "a progress repaint ate the pause click");
+  // The rail stays on the right without covering the text, even in a narrow window.
+  for (const width of [480, 820, 1200]) {
+    await page.setViewportSize({ width, height: 920 });
+    const rail = await controls.locator(".speech-rail").boundingBox();
+    const prose = await page.locator(".ProseMirror").boundingBox();
+    assert(rail && prose);
+    const viewportWidth = await page.evaluate(() => document.documentElement.clientWidth);
+    assert.equal(rail.x + rail.width, viewportWidth - 16);
+    assert.equal(rail.y + rail.height / 2, 460);
+    assert(rail.x >= prose.x + prose.width, "the rail overlaps the text");
+    for (const button of await controls.getByRole("button").all()) {
+      const box = await button.boundingBox();
+      const icon = await button.locator("svg:visible").boundingBox();
+      assert(box && icon);
+      assert.equal(icon.x + icon.width / 2, box.x + box.width / 2);
+      assert.equal(icon.y + icon.height / 2, box.y + box.height / 2);
+    }
+  }
+  await page.setViewportSize({ width: 820, height: 920 });
+  await page.getByRole("button", { name: "Resume", exact: true }).click();
+  await page.waitForFunction(() => document.querySelector(".speech-controls")?.getAttribute("data-state") === "playing");
 
   // Speed keys and buttons change and remember the rate.
   assert.equal(await page.locator(".speech-rate").textContent(), "1.7×");
