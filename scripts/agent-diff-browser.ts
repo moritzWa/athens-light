@@ -45,6 +45,36 @@ try {
   assert.equal(await editor(page, "editor.isEditable"), false);
   assert.equal(await editor(page, "editor.getMarkdown()"), before, "marking changed the document");
   assert.equal(await position(page).textContent(), "1 of 2");
+  const minimap = page.getByRole("navigation", { name: "Changes overview" });
+  await minimap.locator("button").first().waitFor();
+  assert.equal(await minimap.locator(".diff-minimap-added").count(), 2);
+  assert.equal(await minimap.locator(".diff-minimap-deleted").count(), 2);
+  const geometry = await page.evaluate(() => {
+    const map = document.querySelector(".diff-minimap")!.getBoundingClientRect();
+    const essay = document.querySelector(".ProseMirror")!.getBoundingClientRect();
+    const canvas = document.querySelector(".diff-minimap canvas") as HTMLCanvasElement;
+    const pixels = canvas.getContext("2d")!.getImageData(0, 0, canvas.width, canvas.height).data;
+    return { separate: essay.right < map.left, fits: map.bottom < innerHeight, painted: pixels.some(v => v > 0) };
+  });
+  assert.deepEqual(geometry, { separate: true, fits: true, painted: true });
+  if (process.env.DIFF_SCREENSHOT) await page.screenshot({ path: process.env.DIFF_SCREENSHOT });
+  await minimap.locator(".diff-minimap-added").last().click();
+  await page.waitForFunction(() => window.scrollY > 500);
+  assert.equal(await position(page).textContent(), "2 of 2");
+  await minimap.locator(".diff-minimap-deleted").first().click();
+  await page.waitForFunction(() => window.scrollY < 100);
+  assert.equal(await position(page).textContent(), "1 of 2");
+  // Dragging the overview follows the essay, while the viewport indicator tracks scrolling.
+  const mapBox = (await minimap.boundingBox())!;
+  const changeBox = (await minimap.locator(".diff-minimap-deleted").first().boundingBox())!;
+  await page.mouse.move(changeBox.x + changeBox.width / 2, changeBox.y + changeBox.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(mapBox.x + mapBox.width - 4, mapBox.y + mapBox.height - 5, { steps: 5 });
+  await page.mouse.up();
+  assert(await page.evaluate(() => window.scrollY > 500));
+  await page.waitForFunction(() => parseFloat((document.querySelector(".diff-minimap-viewport") as HTMLElement).style.top) > 0);
+  await minimap.locator(".diff-minimap-deleted").first().click();
+  await page.waitForFunction(() => window.scrollY < 100);
   await page.getByText("Third paragraph with a").click();
   await page.keyboard.type("zzz");
   assert.equal(await editor(page, "editor.getMarkdown()"), before, "typed into the read-only view");
@@ -66,10 +96,20 @@ try {
   assert.deepEqual(await texts(page, ".agent-deleted-block"), ["Second paragraph to remove."]);
   assert.equal(await editor(page, "editor.isEditable"), false, "reload made the view editable");
   assert.equal(await position(page).textContent(), "1 of 3");
+  await page.waitForFunction(() => document.querySelectorAll(".diff-minimap button").length === 6);
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await page.emulateMedia({ colorScheme: "dark" });
+  await page.waitForFunction(() => {
+    const map = document.querySelector(".diff-minimap")!.getBoundingClientRect();
+    return map.bottom <= innerHeight && document.querySelector(".ProseMirror")!.getBoundingClientRect().right < map.left;
+  });
+  await page.setViewportSize({ width: 820, height: 920 });
+  await page.emulateMedia({ colorScheme: "light" });
 
   // Escape closes it: the text is editable and unmarked again.
   await page.keyboard.press("Escape");
   assert.equal(await page.locator(".agent-added, .agent-deleted, .agent-deleted-block").count(), 0);
+  assert.equal(await minimap.isVisible(), false);
   assert.equal(await editor(page, "editor.isEditable"), true);
   assert.equal(await button(page).getAttribute("aria-pressed"), "false");
   assert.deepEqual((await state(page)).writes, [], "closing the view wrote the file");

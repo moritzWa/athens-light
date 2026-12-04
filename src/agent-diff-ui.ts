@@ -6,6 +6,7 @@ import { changeRegions, diffDocs, type Change, type DocDiff } from "./agent-diff
 import { splitFrontMatter } from "./frontmatter";
 import type { Entry, FileHistory } from "./history";
 import { imageUrl } from "./images";
+import { mountDiffMinimap } from "./diff-minimap";
 
 // The Changes button shows for this long after the last outside write.
 export const EXPIRY_MS = 24 * 60 * 60_000;
@@ -160,6 +161,15 @@ export function mountAgentDiff(header: HTMLElement, { editor, history, flush, ca
   let open = false;
   let menuOpen = false;
   let seq = 0;
+  let minimap: ReturnType<typeof mountDiffMinimap> | null = null;
+  const navigated = (top: number) => {
+    if (regions.length) {
+      index = regions.reduce((best, pos, i) =>
+        Math.abs(editor.view.coordsAtPos(pos).top + window.scrollY - top) <
+        Math.abs(editor.view.coordsAtPos(regions[best]).top + window.scrollY - top) ? i : best, 0);
+      render();
+    }
+  };
 
   const selected = () => entries.find(entry => entry.at === selectedAt) ?? entries[0];
 
@@ -190,6 +200,13 @@ export function mountAgentDiff(header: HTMLElement, { editor, history, flush, ca
     cluster.hidden = !visible;
     header.classList.toggle("has-changes", visible);
     nav.hidden = !open;
+    if (open) {
+      minimap ??= mountDiffMinimap(editor, navigated);
+      minimap.setOpen(true);
+    } else {
+      minimap?.destroy();
+      minimap = null;
+    }
     toggle.setAttribute("aria-pressed", String(open));
     more.hidden = !visible || entries.length < 2;
     if (diff && entry) {
@@ -255,6 +272,8 @@ export function mountAgentDiff(header: HTMLElement, { editor, history, flush, ca
     open = true;
     editor.setEditable(false, false);
     paint(decorate(editor, diff.changes));
+    // Reserve the minimap gutter before measuring the newly wrapped document.
+    render();
     // Start at the first change on or below the top of the window.
     index = Math.max(0, regions.findIndex(pos => editor.view.coordsAtPos(pos).top >= 60));
     reveal(regions[index]);
@@ -371,6 +390,7 @@ export function mountAgentDiff(header: HTMLElement, { editor, history, flush, ca
       return false;
     },
     destroy() {
+      minimap?.destroy();
       window.clearInterval(expiry);
       document.removeEventListener("pointerdown", outside, true);
       cluster.remove();

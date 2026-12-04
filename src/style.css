@@ -530,6 +530,13 @@ th p {
   border-radius: 3px;
   box-shadow: 0 0 0 3px rgba(48, 164, 80, 0.45);
 }
+.agent-added-image .image-frame::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: rgba(48, 184, 85, 0.22);
+  pointer-events: none;
+}
 .agent-deleted-image {
   display: block;
   width: fit-content;

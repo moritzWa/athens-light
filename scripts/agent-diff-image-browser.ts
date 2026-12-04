@@ -35,11 +35,22 @@ try {
   await page.waitForFunction(() => (document.querySelector(".agent-deleted-image img") as HTMLImageElement)?.naturalWidth > 0);
   assert.equal(await page.locator(".document-image.agent-added-image").count(), 1, "the new image is not marked");
   assert.equal(await page.locator(".document-image.agent-added-image img").getAttribute("alt"), "Third chart");
+  const overlay = await page.locator(".agent-added-image .image-frame").evaluate(el => {
+    const style = getComputedStyle(el, "::after");
+    return { content: style.content, background: style.backgroundColor, pointer: style.pointerEvents };
+  });
+  assert.equal(overlay.content, '""');
+  assert.equal(overlay.background, "rgba(48, 184, 85, 0.22)");
+  assert.equal(overlay.pointer, "none");
+  const map = page.getByRole("navigation", { name: "Changes overview" });
+  await map.getByRole("button", { name: /Added image/ }).waitFor();
+  assert.equal(await map.getByRole("button", { name: /Removed image/ }).count(), 1);
+  if (process.env.DIFF_SCREENSHOT) await page.screenshot({ path: process.env.DIFF_SCREENSHOT, fullPage: true });
   assert.equal(await page.locator(".document-image").count(), 2, "an unchanged image was marked or lost");
   await page.keyboard.press("Escape");
   assert.equal(await page.locator(".agent-deleted-image, .agent-added-image").count(), 0);
   assert.deepEqual(errors, []);
-  console.log("Agent diff image E2E passed: removed image drawn faded in place, added image outlined, counts.");
+  console.log("Agent diff image E2E passed: removed image faded, added image tinted green, minimap image markers, counts.");
 } finally {
   await fixture.close();
   await rm(directory, { recursive: true, force: true });
