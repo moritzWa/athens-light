@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { browserFixture } from "./browser-fixture";
+import { browserFixture, swapDocument } from "./browser-fixture";
 
 const short = "Alpha beta gamma delta. Second sentence here.\n\nThird paragraph is short.";
 const long = Array.from({ length: 8 }, (_, index) => `Paragraph ${index + 1} has several plain words, so the reading needs more than one piece of speech.`).join("\n\n");
@@ -195,7 +195,7 @@ try {
   await page.evaluate(() => localStorage.setItem("athens-light.speech-rate", "3"));
   await page.reload();
   await page.locator(".ProseMirror").waitFor();
-  await page.evaluate(source => { (window as any).__fixture.disk = source; window.dispatchEvent(new Event("focus")); }, long);
+  await swapDocument(page, long);
   await page.locator(".ProseMirror p").nth(7).waitFor();
   await page.locator(".ProseMirror").click({ position: { x: 4, y: 4 } });
   await page.keyboard.press("Meta+s");

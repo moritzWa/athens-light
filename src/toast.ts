@@ -1,4 +1,4 @@
-export function createPathCopiedToast(document: Document) {
+function createToast(document: Document, duration: number) {
   const window = document.defaultView!;
   const toast = document.createElement("div");
   toast.className = "toast";
@@ -8,10 +8,19 @@ export function createPathCopiedToast(document: Document) {
   document.body.append(toast);
   let timer: number | undefined;
 
-  return () => {
+  return (message: string) => {
     window.clearTimeout(timer);
-    toast.textContent = "Path copied";
+    toast.textContent = message;
     toast.classList.add("visible");
-    timer = window.setTimeout(() => toast.classList.remove("visible"), 1500);
+    timer = window.setTimeout(() => toast.classList.remove("visible"), duration);
   };
+}
+
+export function createPathCopiedToast(document: Document) {
+  const show = createToast(document, 1500);
+  return () => show("Path copied");
+}
+
+export function createNotice(document: Document) {
+  return createToast(document, 5000);
 }

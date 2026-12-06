@@ -137,16 +137,87 @@ try {
   assert.deepEqual(errors, []);
 
   // Git rewrites files by unlinking and recreating them (checkout), inside a repository.
+  // A document of its own: the one above holds edits of mine, which an outside rewrite would now be merged with.
+  const repo = join(directory, "repo");
+  await mkdir(repo);
+  const tracked = join(repo, "note.md");
   git("init", "-q");
-  await writeFile(file, "# Outline\n\nCommitted v1.\n");
-  git("add", "note.md"); git("commit", "-qm", "v1");
-  await writeFile(file, "# Outline\n\nCommitted v2.\n");
+  await writeFile(tracked, "# Outline\n\nCommitted v0.\n");
+  const checkout = await browserFixture("# Outline\n\nCommitted v0.\n", repo, tracked);
+  fixtures.push(checkout.close);
+  await shows(checkout.page, "Committed v0.");
+  await writeFile(tracked, "# Outline\n\nCommitted v1.\n");
+  git("add", "repo/note.md"); git("commit", "-qm", "v1");
+  await writeFile(tracked, "# Outline\n\nCommitted v2.\n");
   git("commit", "-qam", "v2");
-  await shows(page, "Committed v2.");
-  git("checkout", "-q", "HEAD~1", "--", "note.md");
-  await shows(page, "Committed v1.");
-  git("checkout", "-q", "HEAD", "--", "note.md");
-  await shows(page, "Committed v2.");
+  await shows(checkout.page, "Committed v2.");
+  git("checkout", "-q", "HEAD~1", "--", "repo/note.md");
+  await shows(checkout.page, "Committed v1.");
+  git("checkout", "-q", "HEAD", "--", "repo/note.md");
+  await shows(checkout.page, "Committed v2.");
+  assert.deepEqual(checkout.errors, []);
+
+  // The 2026-12-06 incident: an outside program rewrites the whole file from a copy that lacks edits made in the app.
+  const essay = join(directory, "essay.md");
+  const draft = "# Essay\n\nI hit this every week. My legal drafts come back with a note to have a lawyer review them.\n\nRecently a coding agent refused the test.\n\nThe ending stays.\n";
+  await writeFile(essay, draft);
+  const incident = await browserFixture(draft, directory, essay);
+  fixtures.push(incident.close);
+  const ip = incident.page;
+  await shows(ip, "The ending stays.");
+  const replace = (find: string, replacement: string) => ip.evaluate(([find, replacement]: string[]) => {
+    const editor = (document.querySelector(".ProseMirror") as any).editor;
+    let at: number | null = null;
+    editor.state.doc.descendants((node: any, pos: number) => {
+      if (at === null && node.isText && node.text.includes(find)) at = pos + node.text.indexOf(find);
+    });
+    if (at === null) throw new Error("text not found: " + find);
+    editor.chain().insertContentAt({ from: at, to: at + find.length }, replacement).run();
+  }, [find, replacement]);
+  const blobs = () => ip.evaluate(() => Object.keys(localStorage).filter(key => key.startsWith("history-blob:")).map(key => localStorage.getItem(key)!));
+  const savedWrites = () => ip.evaluate(() => (window as any).__fixture.writes.length);
+  const incidentConflict = ip.locator("#external-conflict");
+
+  // Edits already saved to disk, then a stale rewrite lands: both sides survive, on screen and on disk.
+  await replace("every week", "every day");
+  await ip.waitForFunction(() => (window as any).__fixture.writes.length === 1);
+  await writeFile(essay, draft.replace("The ending stays.", "The ending was rewritten."));
+  await shows(ip, "The ending was rewritten.");
+  await ip.waitForFunction(() => (window as any).__fixture.disk.includes("every day"));
+  assert((await text(ip)).includes("every day"), "saved edit was dropped by a stale rewrite");
+  assert((await readFile(essay, "utf8")).includes("every day"), "stale rewrite erased the saved edit on disk");
+  assert((await readFile(essay, "utf8")).includes("The ending was rewritten."));
+  assert.equal(await incidentConflict.count(), 0);
+  assert.match(await ip.locator(".toast.visible").textContent() ?? "", /merged/i);
+  assert((await blobs()).some(blob => blob.includes("every day") && blob.includes("The ending stays.")), "the text with the user's edit was not kept in the history");
+
+  // A second stale rewrite inside the same two minutes must not fold the user's newer edit out of the history.
+  await replace("Recently", "Earlier today");
+  await ip.waitForFunction(() => (window as any).__fixture.writes.length === 2);
+  const stale = draft.replace("The ending stays.", "The ending was rewritten again.");
+  await writeFile(essay, stale);
+  await shows(ip, "rewritten again.");
+  await ip.waitForFunction(() => (window as any).__fixture.disk.includes("Earlier today") && (window as any).__fixture.disk.includes("rewritten again."));
+  const merged = await readFile(essay, "utf8");
+  assert(merged.includes("every day") && merged.includes("Earlier today") && merged.includes("rewritten again."), "a stale rewrite dropped an edit: " + merged);
+  assert.equal(await incidentConflict.count(), 0);
+  assert((await blobs()).some(blob => blob.includes("Earlier today") && blob.includes("The ending was rewritten.")), "the user's newer edit is not in the history");
+
+  // The same words changed on both sides: the user's text stays, nothing is saved over the file, and the alert shows.
+  await replace("every day", "every single day");
+  const writesBefore = await savedWrites();
+  await writeFile(essay, (await readFile(essay, "utf8")).replace("every day", "daily").replace("rewritten again.", "rewritten a third time."));
+  await incidentConflict.waitFor({ timeout: 4000 });
+  assert.equal(await incidentConflict.getAttribute("role"), "alert");
+  await shows(ip, "a third time.");
+  assert((await text(ip)).includes("every single day"), "conflicting edit was discarded");
+  await sleep(900);
+  assert((await readFile(essay, "utf8")).includes("daily"), "autosave overwrote the external version");
+  assert.equal(await savedWrites(), writesBefore, "autosave ran during a conflict");
+  await incidentConflict.getByRole("button", { name: "Take theirs" }).click();
+  await shows(ip, "daily");
+  assert((await blobs()).some(blob => blob.includes("every single day")), "taking theirs lost the user's text from the history");
+  assert.deepEqual(incident.errors, []);
 
   // A document opened through a symlink follows changes to its target.
   const real = join(directory, "real");

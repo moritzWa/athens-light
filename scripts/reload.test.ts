@@ -98,8 +98,14 @@ test("the app reloads editable comments, preserves them on save, and protects ra
     expect(dom.window.document.querySelectorAll(".comment-card").length).toBe(2);
     const writeCount = writes.length;
 
+    // The window holds edits the file lacks, so replacing it with a file the app cannot edit is a choice, not a reload.
     disk = "<div>Unsupported raw HTML</div>\n";
     dom.window.dispatchEvent(new dom.window.Event("focus"));
+    await settle();
+    expect(dom.window.document.querySelector("#external-conflict")).not.toBeNull();
+    expect(editor().getAttribute("contenteditable")).toBe("true");
+    expect(disk).toBe("<div>Unsupported raw HTML</div>\n");
+    dom.window.document.querySelectorAll<HTMLButtonElement>("#external-conflict button").forEach(button => button.textContent === "Take theirs" && button.click());
     await settle();
     expect(editor().getAttribute("contenteditable")).toBe("false");
     expect(dom.window.document.querySelector("#badge")?.textContent).toContain("Read-only");

@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { createHistory, emptyIndex, MAX_ENTRIES, parseIndex, QUIET_MS, recordOpen, recordWrite, referenced, RETENTION_MS, sha256, trim, type HistoryBackend } from "../src/history";
+import { createHistory, emptyIndex, MAX_ENTRIES, parseIndex, QUIET_MS, recordKept, recordOpen, recordWrite, referenced, RETENTION_MS, sha256, trim, type HistoryBackend } from "../src/history";
 
 const T = 1_800_000_000_000;
 
@@ -15,6 +15,21 @@ test("writes close together extend one edit and keep its first baseline", () => 
   expect(index.known).toBe("c");
   index = recordWrite(index, "c", "d", T + 2 * QUIET_MS);
   expect(index.entries.map(e => e.before)).toEqual(["c", "a"]);
+});
+
+test("a rewrite over the user's own edits gets an edit of its own, so their text is never folded away", () => {
+  let index = recordWrite(emptyIndex(), "a", "b", T);
+  index = recordWrite(index, "b + mine", "c", T + 1000, true);
+  expect(index.entries.map(e => e.before)).toEqual(["b + mine", "a"]);
+  expect(referenced(index)).toContain("b + mine");
+});
+
+test("the user's own text stays referenced until it is old", () => {
+  let index = recordKept(emptyIndex(), "mine", T);
+  expect(recordKept(index, "mine", T + 1)).toBe(index);
+  expect(referenced(index)).toEqual(["mine"]);
+  expect(parseIndex(JSON.stringify(index)).kept).toEqual([{ at: T, hash: "mine" }]);
+  expect(trim(index, T + RETENTION_MS + 1).kept).toBeUndefined();
 });
 
 test("a write that changes nothing records no edit", () => {

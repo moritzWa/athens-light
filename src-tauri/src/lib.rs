@@ -1,3 +1,4 @@
+mod agent_skill;
 mod git;
 mod history;
 mod images;
@@ -518,12 +519,17 @@ pub fn run() {
             open_file,
             recent_files,
             open_recent,
-            font_size
+            font_size,
+            agent_skill::agent_skill_status,
+            agent_skill::agent_skill_install,
+            agent_skill::agent_skill_uninstall,
+            agent_skill::agent_skill_skip
         ])
         .setup(|app| {
             app.manage(Session::load(
                 app.path().app_data_dir()?.join("session.json"),
             ));
+            agent_skill::refresh(app.handle());
             let menu = Menu::default(app.handle())?;
             let (text_size, size_items) = text_size_menu(app.handle())?;
             app.manage(FontSizeItems(size_items));

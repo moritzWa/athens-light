@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { browserFixture, openContextToolbar } from "./browser-fixture";
+import { browserFixture, openContextToolbar, swapDocument } from "./browser-fixture";
 
 const source = "Early[^beta]\n\n[^alpha]: Alpha detail.\n\nMiddle[^alpha]\n\nLast body paragraph.\n\n[^beta]: Beta detail.\n\n[^orphan]: Imported orphan content.";
 const { page, errors, close } = await browserFixture(source);
@@ -9,7 +9,7 @@ const toolbar = page.getByRole("toolbar", { name: "Formatting and insert" });
 const disk = () => page.evaluate(() => (window as any).__fixture.disk as string);
 async function reload(content: string) {
   await page.waitForTimeout(500);
-  await page.evaluate(content => { (window as any).__fixture.disk = content; window.dispatchEvent(new Event("focus")); }, content);
+  await swapDocument(page, content);
   await page.waitForTimeout(80);
 }
 async function clickParagraphEnd(index = 0) {

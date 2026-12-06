@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { browserFixture } from "./browser-fixture";
+import { browserFixture, swapDocument } from "./browser-fixture";
 
 const fixture = `Intro paragraph.
 
@@ -168,8 +168,9 @@ try {
   await frames();
   assert(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), "table controls caused horizontal overflow");
   await page.waitForTimeout(600);
-  await page.evaluate(() => { (window as any).__fixture.disk = "<div>Read-only fixture</div>"; window.dispatchEvent(new Event("focus")); });
+  await swapDocument(page, "<div>Read-only fixture</div>");
   await page.getByText(/Read-only: this file/).waitFor();
+  await frames();
   assert(!(await page.getByRole("button", { name: "Column options" }).isVisible()));
   assert.deepEqual(errors, [], "browser errors");
   console.log("Tables browser check passed: hover controls, add/insert/delete rows and columns, column resizing and reset.");

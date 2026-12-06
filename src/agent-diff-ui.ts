@@ -356,10 +356,10 @@ export function mountAgentDiff(header: HTMLElement, { editor, history, flush, ca
 
   return {
     /** The file was rewritten from outside: it held "before", and the window now shows "after". */
-    async record(before: string, after: string) {
+    async record(before: string, after: string, own = false) {
       if (before === after) return;
       try {
-        await history.wrote(before, after);
+        await history.wrote(before, after, own);
       } catch (error) {
         console.warn("Could not record the outside edit", error);
       }

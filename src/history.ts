@@ -4,12 +4,15 @@
 // Outside writes this close together are one edit: an agent often saves a file many times in a row.
 export const QUIET_MS = 2 * 60_000;
 export const MAX_ENTRIES = 30;
+export const MAX_KEPT = 30;
 export const RETENTION_MS = 30 * 24 * 60 * 60_000;
 
 /** The text before an edit (a hash into the store), when the edit began, and when it last wrote. */
 export type Entry = { at: number; last: number; before: string };
+/** A text of the user's own that an outside write replaced or merged into, kept so it can always be recovered. */
+export type Kept = { at: number; hash: string };
 /** known: the text the app last saw on disk, to notice changes made while the app was closed. Newest entry first. */
-export type Index = { version: 1; known: string | null; entries: Entry[] };
+export type Index = { version: 1; known: string | null; entries: Entry[]; kept?: Kept[] };
 
 export const emptyIndex = (): Index => ({ version: 1, known: null, entries: [] });
 
@@ -21,7 +24,8 @@ export function parseIndex(json: unknown): Index {
     const entries: Entry[] = data.entries.filter(
       (e: any) => typeof e?.at === "number" && typeof e?.last === "number" && typeof e?.before === "string",
     );
-    return { version: 1, known: typeof data.known === "string" ? data.known : null, entries };
+    const kept: Kept[] = Array.isArray(data.kept) ? data.kept.filter((k: any) => typeof k?.at === "number" && typeof k?.hash === "string") : [];
+    return { version: 1, known: typeof data.known === "string" ? data.known : null, entries, ...(kept.length ? { kept } : {}) };
   } catch {
     return emptyIndex();
   }
@@ -30,19 +34,33 @@ export function parseIndex(json: unknown): Index {
 /** Drops what is too old or too many. */
 export function trim(index: Index, now: number): Index {
   const entries = index.entries.filter(e => now - e.last < RETENTION_MS).slice(0, MAX_ENTRIES);
-  return { ...index, entries };
+  const kept = (index.kept ?? []).filter(k => now - k.at < RETENTION_MS).slice(0, MAX_KEPT);
+  const { kept: _, ...rest } = index;
+  return { ...rest, entries, ...(kept.length ? { kept } : {}) };
 }
 
 /** Every text the index points at. */
-export const referenced = (index: Index): string[] => [...new Set([...(index.known ? [index.known] : []), ...index.entries.map(e => e.before)])];
+export const referenced = (index: Index): string[] => [
+  ...new Set([...(index.known ? [index.known] : []), ...index.entries.map(e => e.before), ...(index.kept ?? []).map(k => k.hash)]),
+];
 
-/** An outside program rewrote the file, which held "before" and now holds "after". */
-export function recordWrite(index: Index, before: string, after: string, now: number): Index {
+/**
+ * An outside program rewrote the file, which held "before" and now holds "after".
+ * "own" means "before" holds edits made in the app: that text always gets an edit of its own,
+ * because folding it into an earlier edit would leave nothing pointing at it.
+ */
+export function recordWrite(index: Index, before: string, after: string, now: number, own = false): Index {
   if (before === after) return { ...index, known: after };
   const [newest, ...older] = index.entries;
   const entries =
-    newest && now - newest.last < QUIET_MS ? [{ ...newest, last: now }, ...older] : [{ at: now, last: now, before }, ...index.entries];
+    newest && !own && now - newest.last < QUIET_MS ? [{ ...newest, last: now }, ...older] : [{ at: now, last: now, before }, ...index.entries];
   return trim({ ...index, known: after, entries }, now);
+}
+
+/** The user's own text, which an outside write is about to replace or merge into. */
+export function recordKept(index: Index, hash: string, now: number): Index {
+  if (index.kept?.some(k => k.hash === hash)) return index;
+  return trim({ ...index, kept: [{ at: now, hash }, ...(index.kept ?? [])] }, now);
 }
 
 /** The app opened the file: if it differs from what the app last saw, something else changed it while the app was away. */
@@ -102,8 +120,12 @@ export function createHistory(backend: HistoryBackend, now: () => number = () =>
       await update(async current => recordOpen(current, await store(text), modified > 1e11 ? modified : now(), now()));
     },
     /** The file was rewritten from outside. */
-    async wrote(before: string, after: string) {
-      await update(async current => recordWrite(current, await store(before), await store(after), now()));
+    async wrote(before: string, after: string, own = false) {
+      await update(async current => recordWrite(current, await store(before), await store(after), now(), own));
+    },
+    /** The window holds this text of the user's own, and an outside write is about to replace or merge into it. */
+    async keep(text: string) {
+      await update(async current => recordKept(current, await store(text), now()));
     },
     /** The app saved this text: from now on it is the text the app knows is on disk. */
     saved(text: string) {

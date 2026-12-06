@@ -1,6 +1,7 @@
 import { Editor } from "@tiptap/core";
 import { extensions } from "./extensions";
-import { splitFrontMatter } from "./frontmatter";
+import { splitFrontMatter, unsupportedSyntax } from "./frontmatter";
+import { merge3 } from "./merge";
 import { loadMarkdown, keepPlace } from "./document";
 import { showConflict, type ConflictChoice } from "./external-conflict";
 import { normalizeMarkdown as normalize } from "./comments";
@@ -10,9 +11,10 @@ import { mountToolbar } from "./toolbar";
 import { mountCommit, type CommitInfo } from "./commit-ui";
 import { mountAgentDiff } from "./agent-diff-ui";
 import { createHistory } from "./history";
+import { mountAgentSkill } from "./agent-skill-ui";
 import { mountTableControls } from "./table-ui";
 import { mountImageReload, setImageDocumentPath } from "./images";
-import { createPathCopiedToast } from "./toast";
+import { createPathCopiedToast, createNotice } from "./toast";
 import { createReader, type Speech } from "./speech";
 import { mountSpeechControls } from "./speech-controls";
 import { mountFind } from "./find-ui";
@@ -53,6 +55,12 @@ async function renderLauncher() {
     item.onclick = () => invoke("open_recent", { path: file.path });
     list?.append(item);
   }
+  await mountAgentSkill(document.getElementById("editor")!, {
+    status: () => invoke("agent_skill_status"),
+    install: () => invoke("agent_skill_install"),
+    uninstall: () => invoke("agent_skill_uninstall"),
+    skip: () => invoke("agent_skill_skip"),
+  });
 }
 
 async function followFontSize() {
@@ -77,6 +85,7 @@ async function main() {
   let path: string = initial;
   document.title = baseName(path);
   const showPathCopied = createPathCopiedToast(document);
+  const notify = createNotice(document);
   await getCurrentWindow().listen("path-copied", showPathCopied);
 
   let lastDisk = await invoke<string>("read_file", { path });
@@ -113,12 +122,14 @@ async function main() {
   // the content differs from this, so merely opening a file never rewrites it.
   const serialize = () => front + normalize(editor.getMarkdown());
   let synced: string;
+  // The editor's text for the last version that came from outside the app (opening the file, or an outside write).
+  // Edits the user made since then are what an outside write must not erase.
+  let base: string;
 
   let commitUi: ReturnType<typeof mountCommit> | undefined;
   let saves = 0;
   let knownVersion: string | null | undefined;
   let conflict: { theirs: string; base: string; close: () => void } | undefined;
-  const dirty = () => editor.isEditable && (timer !== undefined || serialize() !== synced);
 
   let writing = false;
 
@@ -170,6 +181,7 @@ async function main() {
   }
   load();
   synced = serialize();
+  base = synced;
   commitUi = mountCommit(header, {
     backend: {
       status: () => invoke("git_status", { path }),
@@ -256,7 +268,7 @@ async function main() {
   });
 
   // `before` is what the file held before the outside write, when lastDisk no longer says.
-  function accept(disk: string, before = lastDisk) {
+  function accept(disk: string, before = lastDisk, record = true) {
     window.clearTimeout(timer);
     timer = undefined;
     lastDisk = disk;
@@ -264,10 +276,67 @@ async function main() {
     const restore = keepPlace(editor);
     load();
     synced = serialize();
+    base = synced;
     restore();
     void commitUi?.refresh();
     if (agentDiff.isOpen()) editor.setEditable(false, false);
-    void agentDiff.record(before, disk);
+    if (record) void agentDiff.record(before, disk);
+  }
+
+  // A failing history must never stop the user's text from being kept or an outside change from being handled.
+  const keepVersion = (text: string) => history.keep(text).catch(error => console.warn("Could not keep your version in the edit history", error));
+
+  function raiseConflict(theirs: string, before: string) {
+    conflict = { theirs, base: before, close: showConflict(document, choice => void resolve(choice)) };
+  }
+
+  // Outside programs often write from a copy that is older than the window, so an outside write is merged with
+  // what the window holds instead of replacing it. Nothing the user typed is dropped: what does not clash is
+  // merged and saved, and where both changed the same words the user's text stays and the choice bar appears.
+  async function mergeExternal(disk: string) {
+    const before = lastDisk;
+    let mine = serialize();
+    await keepVersion(mine);
+    const latest = serialize();
+    if (latest !== mine) {
+      mine = latest;
+      void keepVersion(mine);
+    }
+    const restore = keepPlace(editor);
+    const show = (text: string) => {
+      window.clearTimeout(timer);
+      timer = undefined;
+      ({ front, body } = splitFrontMatter(text));
+      load();
+    };
+    show(disk);
+    const theirs = serialize();
+    const merged = merge3(base, mine, theirs);
+    if (unsupportedSyntaxName || unsupportedSyntax(merged.text)) {
+      // The merge cannot be shown here: keep the window as it was and let the user choose.
+      show(mine);
+      restore();
+      lastDisk = disk;
+      raiseConflict(disk, before);
+      void agentDiff.record(before, disk, true);
+      return;
+    }
+    show(merged.text);
+    restore();
+    if (agentDiff.isOpen()) editor.setEditable(false, false);
+    lastDisk = disk;
+    base = theirs;
+    void agentDiff.record(before, disk, true);
+    if (merged.conflicts) {
+      synced = theirs;
+      raiseConflict(disk, before);
+    } else if (merged.text === theirs) {
+      synced = serialize();
+      notify("Outside changes were already in your version");
+    } else {
+      await write();
+      notify("Outside changes were merged with your edits");
+    }
   }
 
   // True when the file changed outside the app and was reloaded or raised a conflict.
@@ -283,12 +352,11 @@ async function main() {
     knownVersion = version;
     if (disk === lastDisk) return false;
     if (conflict) {
+      void agentDiff.record(lastDisk, disk, true);
       conflict.theirs = disk;
       lastDisk = disk;
-    } else if (dirty()) {
-      const base = lastDisk;
-      lastDisk = disk;
-      conflict = { theirs: disk, base, close: showConflict(document, choice => void resolve(choice)) };
+    } else if (!unsupportedSyntaxName && serialize() !== base) {
+      await mergeExternal(disk);
     } else {
       accept(disk);
     }
@@ -309,8 +377,9 @@ async function main() {
       if (choice === "mine") {
         await write();
       } else {
+        await keepVersion(serialize());
         if (choice === "both") await invoke("write_file", { path: copyPath(path), content: serialize() });
-        accept(current.theirs, current.base);
+        accept(current.theirs, current.base, false);
       }
     } catch (error) {
       console.warn("Could not resolve the external change", error);

@@ -19,6 +19,14 @@ export async function openContextToolbar(page: Page) {
   await page.getByRole("toolbar", { name: "Formatting and insert" }).waitFor();
 }
 
+// Swaps the document the way another program would. The window may hold edits the new file lacks,
+// and then the app asks what to do instead of replacing it: these tests mean to replace it.
+export async function swapDocument(page: Page, content: string) {
+  await page.evaluate(content => { (window as any).__fixture.disk = content; window.dispatchEvent(new Event("focus")); }, content);
+  const bar = page.locator("#external-conflict");
+  if (await bar.waitFor({ timeout: 1200 }).then(() => true, () => false)) await bar.getByRole("button", { name: "Take theirs" }).click();
+}
+
 // With `file`, the document is a real file inside assetDirectory, so tests can change it the way other apps do.
 export async function browserFixture(source: string, assetDirectory?: string, file?: string) {
   const bundle = await Bun.build({ entrypoints: [new URL("../src/main.ts", import.meta.url).pathname], target: "browser", format: "iife" });

@@ -227,6 +227,38 @@ body.launcher button {
 body.launcher button:hover {
   border-color: var(--muted);
 }
+body.launcher #agent-skill {
+  width: 100%;
+  margin-top: 18px;
+  padding-top: 14px;
+  border-top: 1px solid var(--line);
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.45;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+body.launcher #agent-skill:empty {
+  display: none;
+}
+body.launcher #agent-skill p {
+  margin: 0;
+}
+body.launcher #agent-skill button {
+  font-size: 12px;
+  padding: 6px 10px;
+}
+body.launcher #agent-skill button.quiet {
+  background: none;
+  border-color: transparent;
+  color: var(--muted);
+  text-align: left;
+  padding-left: 0;
+}
+body.launcher #agent-skill button.quiet:hover {
+  color: var(--fg);
+}
 body.launcher .recent-title {
   align-self: flex-start;
   margin-top: 14px;

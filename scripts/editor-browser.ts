@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { browserFixture, openContextToolbar } from "./browser-fixture";
+import { browserFixture, openContextToolbar, swapDocument } from "./browser-fixture";
 
 const fixture = `---
 title: Comment fixture
@@ -97,14 +97,15 @@ try {
     (window as any).__fixture.disk = "External paragraph.\n\n<!-- Reloaded externally. -->\n";
     window.dispatchEvent(new Event("focus"));
   });
+  // The window holds comments the new file lacks, so the file's replacement is offered as a choice, not applied silently.
+  await page.locator("#external-conflict").waitFor();
+  assert((await page.evaluate(() => (window as any).__fixture.disk)).includes("Reloaded externally."));
+  await page.locator("#external-conflict").getByRole("button", { name: "Take theirs" }).click();
   await page.getByText("Reloaded externally.", { exact: true }).waitFor();
   assert.equal(await page.locator(".comment-card").count(), 1);
 
   const beforeFootnotes = await page.evaluate(() => (window as any).__fixture.writes.length);
-  await page.evaluate(() => {
-    (window as any).__fixture.disk = "A [**linked phrase**](https://example.com/original) and a note[^source].\n\n[^source]: The **editable** footnote with [a source](https://example.org).\n";
-    window.dispatchEvent(new Event("focus"));
-  });
+  await swapDocument(page, "A [**linked phrase**](https://example.com/original) and a note[^source].\n\n[^source]: The **editable** footnote with [a source](https://example.org).\n");
   await page.locator("[data-footnote-definition]").waitFor();
   await page.waitForTimeout(450);
   assert.equal(await page.evaluate(() => (window as any).__fixture.writes.length), beforeFootnotes, "loading footnotes rewrote the file");
@@ -160,10 +161,7 @@ try {
   assert.equal(await page.locator("[data-footnote-definition]").count(), 2);
   await page.screenshot({ path: new URL("../docs/footnotes.png", import.meta.url).pathname });
 
-  await page.evaluate(() => {
-    (window as any).__fixture.disk = "# Toolbar fixture\n\nA plain selected phrase.\n\nAnother paragraph.";
-    window.dispatchEvent(new Event("focus"));
-  });
+  await swapDocument(page, "# Toolbar fixture\n\nA plain selected phrase.\n\nAnother paragraph.");
   await page.getByRole("heading", { name: "Toolbar fixture" }).waitFor();
   await page.emulateMedia({ colorScheme: "light" });
   await page.setViewportSize({ width: 820, height: 920 });
@@ -298,7 +296,7 @@ try {
   assert.equal(await table.count(), 1);
   await page.setViewportSize({ width: 480, height: 800 });
   assert(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), "toolbar caused horizontal page overflow");
-  await page.evaluate(() => { (window as any).__fixture.disk = "<div>Read-only fixture</div>"; window.dispatchEvent(new Event("focus")); });
+  await swapDocument(page, "<div>Read-only fixture</div>");
   await page.getByText(/Read-only: this file/).waitFor();
   await page.waitForFunction(() => (document.querySelector('#editor-toolbar button[aria-label="Image"]') as HTMLButtonElement)?.disabled);
   assert(!(await toolbar.isVisible()), "read-only document showed formatting menu");
