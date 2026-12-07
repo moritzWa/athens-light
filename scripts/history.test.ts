@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { createHistory, emptyIndex, MAX_ENTRIES, parseIndex, QUIET_MS, recordKept, recordOpen, recordWrite, referenced, RETENTION_MS, sha256, trim, type HistoryBackend } from "../src/history";
+import { CREATION_MS, createHistory, emptyIndex, MAX_ENTRIES, parseIndex, QUIET_MS, recordKept, recordOpen, recordWrite, referenced, RETENTION_MS, sha256, trim, type HistoryBackend } from "../src/history";
 
 const T = 1_800_000_000_000;
 
@@ -113,6 +113,24 @@ test("a change made while the app was closed becomes an edit on the next open", 
   await later.opened("one changed elsewhere", T + 5000);
   expect(later.entries()).toEqual([{ at: T + 5000, last: T + 5000, before: await sha256("one") }]);
   expect(await later.text(later.entries()[0].before)).toBe("one");
+});
+
+test("writes while the file is still new are its first version, not an edit", async () => {
+  const { backend } = memory();
+  const session = createHistory({ ...backend, created: async () => T - CREATION_MS + 1000 }, () => T);
+  await session.opened("one", T - 5000);
+  await session.wrote("one", "two");
+  expect(session.entries()).toEqual([]);
+  const later = createHistory({ ...backend, created: async () => T - CREATION_MS - 1 }, () => T + 2000);
+  await later.wrote("two", "three");
+  expect(later.entries()).toEqual([{ at: T + 2000, last: T + 2000, before: await sha256("two") }]);
+});
+
+test("the user's own text is still kept when the file is new", async () => {
+  const { backend } = memory();
+  const session = createHistory({ ...backend, created: async () => T - 1000 }, () => T);
+  await session.wrote("mine", "theirs", true);
+  expect(session.entries()).toHaveLength(1);
 });
 
 test("a missing text reads as null, and a broken backend index as empty", async () => {

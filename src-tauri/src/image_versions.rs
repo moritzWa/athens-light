@@ -42,6 +42,14 @@ pub fn file_modified(path: String) -> Option<u64> {
     Some(since.as_millis() as u64)
 }
 
+// When the file was created, in milliseconds since the epoch.
+#[tauri::command]
+pub fn file_created(path: String) -> Option<u64> {
+    let created = fs::metadata(path).ok()?.created().ok()?;
+    let since = created.duration_since(std::time::UNIX_EPOCH).ok()?;
+    Some(since.as_millis() as u64)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

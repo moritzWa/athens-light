@@ -6,6 +6,8 @@ export const QUIET_MS = 2 * 60_000;
 export const MAX_ENTRIES = 30;
 export const MAX_KEPT = 30;
 export const RETENTION_MS = 30 * 24 * 60 * 60_000;
+// A file this young is still having its first version written, which is not an edit of anything.
+export const CREATION_MS = 15 * 60_000;
 
 /** The text before an edit (a hash into the store), when the edit began, and when it last wrote. */
 export type Entry = { at: number; last: number; before: string };
@@ -82,6 +84,8 @@ export type HistoryBackend = {
   readBlob: (hash: string) => Promise<unknown>;
   writeBlob: (hash: string, text: string) => Promise<unknown>;
   prune: (keep: string[]) => Promise<unknown>;
+  // When the file was created, in milliseconds since the epoch.
+  created?: () => Promise<unknown>;
 };
 
 export type FileHistory = ReturnType<typeof createHistory>;
@@ -110,6 +114,15 @@ export function createHistory(backend: HistoryBackend, now: () => number = () =>
     return hash;
   }
 
+  async function young() {
+    try {
+      const created = await backend.created?.();
+      return typeof created === "number" && now() - created < CREATION_MS;
+    } catch {
+      return false;
+    }
+  }
+
   return {
     entries: (): Entry[] => index.entries,
     async load() {
@@ -117,11 +130,19 @@ export function createHistory(backend: HistoryBackend, now: () => number = () =>
     },
     /** The file was opened with this text and this modification time. */
     async opened(text: string, modified: number) {
-      await update(async current => recordOpen(current, await store(text), modified > 1e11 ? modified : now(), now()));
+      const first = await young();
+      await update(async current => {
+        const hash = await store(text);
+        return first ? { ...current, known: hash } : recordOpen(current, hash, modified > 1e11 ? modified : now(), now());
+      });
     },
     /** The file was rewritten from outside. */
     async wrote(before: string, after: string, own = false) {
-      await update(async current => recordWrite(current, await store(before), await store(after), now(), own));
+      const first = !own && (await young());
+      await update(async current => {
+        const [old, next] = [await store(before), await store(after)];
+        return first ? { ...current, known: next } : recordWrite(current, old, next, now(), own);
+      });
     },
     /** The window holds this text of the user's own, and an outside write is about to replace or merge into it. */
     async keep(text: string) {

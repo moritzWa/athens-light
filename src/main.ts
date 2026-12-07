@@ -95,6 +95,7 @@ async function main() {
     readBlob: hash => invoke("history_read_blob", { path, hash }),
     writeBlob: (hash, text) => invoke("history_write_blob", { path, hash, text }),
     prune: keep => invoke("history_prune", { path, keep }),
+    created: () => invoke("file_created", { path }),
   });
   try {
     const modified = await invoke<number | null>("file_modified", { path });

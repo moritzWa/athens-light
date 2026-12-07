@@ -500,6 +500,7 @@ pub fn run() {
             image_versions::image_versions,
             image_versions::file_version,
             image_versions::file_modified,
+            image_versions::file_created,
             history::history_read_index,
             history::history_write_index,
             history::history_read_blob,
