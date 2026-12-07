@@ -10,10 +10,10 @@ export const speechKey = new PluginKey<Highlight>("speech");
 
 const NAMES = ["hover", "sentence", "word"] as const;
 const SVG = "http://www.w3.org/2000/svg";
-/** Pixels of mark past the text, left and right, and the corner radius. The word's pad covers the spaces around it, and the sentence reaches further so the word never meets its edge. */
+/** Pixels of mark past the text, left and right, and the corner radius. The word and the sentence share one pad, so where the word starts or ends the sentence their edges line up, as in Speechify. */
 const SHAPE = {
-  hover: { pad: 8, radius: 6, inset: 0 },
-  sentence: { pad: 8, radius: 6, inset: 0 },
+  hover: { pad: 4, radius: 6, inset: 0 },
+  sentence: { pad: 4, radius: 6, inset: 0 },
   word: { pad: 4, radius: 5, inset: 1 },
 } as const;
 
