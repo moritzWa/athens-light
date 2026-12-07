@@ -452,10 +452,12 @@ th p {
   transform: translateX(-50%);
   z-index: 15;
   display: flex;
-  align-items: center;
+  flex-direction: column;
+  align-items: flex-start;
   gap: 8px;
+  width: max-content;
   max-width: calc(100vw - 32px);
-  padding: 7px 10px 7px 12px;
+  padding: 9px 12px;
   border: 1px solid var(--line);
   border-radius: 10px;
   background: var(--code-bg);
@@ -466,7 +468,15 @@ th p {
 #external-conflict span {
   color: var(--muted);
 }
+#external-conflict div {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
 #external-conflict button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
   flex: none;
   padding: 4px 9px;
   border: 1px solid var(--line);
@@ -475,6 +485,16 @@ th p {
   color: var(--fg);
   font: inherit;
   cursor: pointer;
+}
+#external-conflict button svg {
+  flex: none;
+  width: 14px;
+  height: 14px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.6;
+  stroke-linecap: round;
+  stroke-linejoin: round;
 }
 #external-conflict button:hover {
   border-color: var(--link);
