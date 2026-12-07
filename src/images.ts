@@ -59,7 +59,36 @@ export async function copySelectedImage(editor: Editor) {
   if (!(selection instanceof NodeSelection) || selection.node.type.name !== "image") throw new Error("Select an image first");
   const source = String(selection.node.attrs.src ?? "");
   const path = paths.get(editor);
-  await invoke("copy_image_to_clipboard", { source: path ? localImagePath(source, path) ?? source : source });
+  const local = path ? localImagePath(source, path) ?? source : source;
+  if (/\.svg(?:[?#]|$)/i.test(source)) {
+    const view = editor.view.nodeDOM(selection.from) as HTMLElement | null;
+    const image = view?.querySelector("img");
+    if (!image || !image.complete || !image.naturalWidth) throw new Error("Image not ready");
+    const scale = Math.min(2, 4096 / Math.max(image.naturalWidth, image.naturalHeight));
+    const canvas = document.createElement("canvas");
+    canvas.width = Math.max(1, Math.round(image.naturalWidth * scale));
+    canvas.height = Math.max(1, Math.round(image.naturalHeight * scale));
+    const context = canvas.getContext("2d")!;
+    context.drawImage(image, 0, 0, canvas.width, canvas.height);
+    let png: string;
+    try { png = canvas.toDataURL("image/png"); }
+    catch {
+      // Asset protocol images can be drawn but their canvas cannot be read.
+      // Load the same version as a same-origin blob for WebKit to rasterize.
+      const response = await fetch(image.currentSrc);
+      if (!response.ok) throw new Error("Image unavailable");
+      const url = URL.createObjectURL(await response.blob());
+      try {
+        const copy = new window.Image();
+        copy.src = url;
+        await copy.decode();
+        canvas.width = canvas.width;
+        context.drawImage(copy, 0, 0, canvas.width, canvas.height);
+        png = canvas.toDataURL("image/png");
+      } finally { URL.revokeObjectURL(url); }
+    }
+    await invoke("copy_image_to_clipboard", { source: png });
+  } else await invoke("copy_image_to_clipboard", { source: local });
 }
 export function editSelectedImageCaption(editor: Editor) {
   const selection = editor.state.selection;

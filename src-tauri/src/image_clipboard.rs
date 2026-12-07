@@ -3,7 +3,19 @@ use std::time::Duration;
 const MAX_BYTES: usize = 20 * 1024 * 1024;
 
 async fn image_bytes(source: &str) -> Result<Vec<u8>, String> {
-    if source.starts_with("https://") || source.starts_with("http://") {
+    if let Some(encoded) = source.strip_prefix("data:image/png;base64,") {
+        use base64::Engine;
+        if encoded.len() > MAX_BYTES.div_ceil(3) * 4 {
+            return Err("Image is too large to copy".into());
+        }
+        let bytes = base64::engine::general_purpose::STANDARD
+            .decode(encoded)
+            .map_err(|e| e.to_string())?;
+        if bytes.len() > MAX_BYTES {
+            return Err("Image is too large to copy".into());
+        }
+        Ok(bytes)
+    } else if source.starts_with("https://") || source.starts_with("http://") {
         let client = reqwest::Client::builder()
             .timeout(Duration::from_secs(30))
             .build()
@@ -114,6 +126,17 @@ mod tests {
                 .is_err());
         });
         server.join().unwrap();
+    }
+
+    #[test]
+    fn data_url_images_decode() {
+        tauri::async_runtime::block_on(async {
+            assert_eq!(
+                image_bytes("data:image/png;base64,UE5HIQ==").await.unwrap(),
+                b"PNG!"
+            );
+            assert!(image_bytes("data:image/png;base64,***").await.is_err());
+        });
     }
 
     #[test]
