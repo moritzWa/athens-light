@@ -1,6 +1,6 @@
 import { Extension, type Editor } from "@tiptap/core";
 import type { Node as ProseMirrorNode } from "@tiptap/pm/model";
-import { Plugin, PluginKey } from "@tiptap/pm/state";
+import { EditorState, Plugin, PluginKey } from "@tiptap/pm/state";
 import { Decoration, DecorationSet } from "@tiptap/pm/view";
 import { changeRegions, diffDocs, type Change, type DocDiff } from "./agent-diff";
 import { splitFrontMatter } from "./frontmatter";
@@ -182,13 +182,24 @@ export function mountAgentDiff(header: HTMLElement, { editor, history, flush, ca
     }
   };
 
+  // The editor moves footnote definitions to the end and orders them by reference when it loads a file.
+  // The old text gets the same treatment, or every definition would count as moved.
+  const arranged = (doc: ProseMirrorNode) => {
+    try {
+      const state = EditorState.create({ doc, plugins: editor.state.plugins });
+      return state.apply(state.tr.replaceWith(0, doc.content.size, doc.content).setMeta("preventUpdate", true)).doc;
+    } catch {
+      return doc;
+    }
+  };
+
   /** What changed from the text an entry holds to the document now; null when nothing did. */
   async function compare(entry: Entry | undefined): Promise<DocDiff | null> {
     if (!entry) return null;
     const text = await history.text(entry.before);
     const before = text === null ? null : parse(splitFrontMatter(text).body);
     if (!before) return null;
-    const result = diffDocs(before, editor.state.doc);
+    const result = diffDocs(arranged(before), editor.state.doc);
     return result.changes.length ? result : null;
   }
 
