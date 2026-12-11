@@ -110,7 +110,14 @@ export const CommentRangeMark = Mark.create({
     name: "commentParagraph",
     level: "block",
     // Marked passes the text after its first character, so a line start must be a real newline.
-    start: source => { const newline = source.search(/\n {0,3}<!--\s*comment:/); return newline < 0 ? -1 : newline + 1; },
+    // Most paragraphs have no comment after them, so any "<!--" is looked for before the pattern runs.
+    start: source => {
+      const from = source.indexOf("<!--");
+      if (from < 0) return -1;
+      const base = Math.max(0, from - 4);
+      const newline = source.slice(base).search(/\n {0,3}<!--\s*comment:/);
+      return newline < 0 ? -1 : base + newline + 1;
+    },
     tokenize: (source, _tokens, helpers) => {
       const opener = source.match(/^ {0,3}<!--\s*comment:(?:(?!\n[ \t]*\n)[\s\S])*?-->/);
       if (!opener) return;

@@ -7,10 +7,13 @@ import { splitFrontMatter } from "./frontmatter";
 import type { Entry, FileHistory } from "./history";
 import { imageUrl } from "./images";
 import { mountDiffMinimap } from "./diff-minimap";
+import { editTitle } from "./edit-title";
 
 // The Changes button shows for this long after the last outside write.
 export const EXPIRY_MS = 24 * 60 * 60_000;
 const MENU_ROWS = 15;
+// Edits named at the same time.
+const NAMING = 3;
 
 /** "9:43 PM", with the day when it was not today. */
 export function whenLabel(at: number, now = Date.now()): string {
@@ -94,13 +97,17 @@ type Options = {
   flush: () => Promise<void>;
   // Whether the file may be edited at all (not for files with syntax the app cannot save).
   canEdit: () => boolean;
+  // A short name for an edit from the lines it removed and added; null when no model is set up.
+  describe: (diff: string) => Promise<string | null>;
+  // Writes the texts, oldest first, where the user chooses.
+  exportVersions: (versions: { at: number; message: string; text: string }[]) => Promise<unknown>;
 };
 
 /**
  * A Changes button at the top right after another program rewrote the open file. It marks what was
  * added and removed since then, and a menu reaches back to earlier edits.
  */
-export function mountAgentDiff(header: HTMLElement, { editor, history, flush, canEdit }: Options) {
+export function mountAgentDiff(header: HTMLElement, { editor, history, flush, canEdit, describe, exportVersions }: Options) {
   const cluster = document.createElement("div");
   cluster.id = "changes";
   cluster.hidden = true;
@@ -171,6 +178,8 @@ export function mountAgentDiff(header: HTMLElement, { editor, history, flush, ca
     }
   };
 
+  const cache: { doc: ProseMirrorNode | null; byHash: Map<string, DocDiff | null> } = { doc: null, byHash: new Map() };
+
   const selected = () => entries.find(entry => entry.at === selectedAt) ?? entries[0];
 
   const parse = (markdown: string) => {
@@ -196,11 +205,20 @@ export function mountAgentDiff(header: HTMLElement, { editor, history, flush, ca
   /** What changed from the text an entry holds to the document now; null when nothing did. */
   async function compare(entry: Entry | undefined): Promise<DocDiff | null> {
     if (!entry) return null;
+    const doc = editor.state.doc;
+    // Documents never change in place, so a result stays right for as long as the editor holds the same one.
+    if (cache.doc !== doc) {
+      cache.doc = doc;
+      cache.byHash.clear();
+    }
+    if (cache.byHash.has(entry.before)) return cache.byHash.get(entry.before)!;
     const text = await history.text(entry.before);
     const before = text === null ? null : parse(splitFrontMatter(text).body);
     if (!before) return null;
-    const result = diffDocs(arranged(before), editor.state.doc);
-    return result.changes.length ? result : null;
+    const result = diffDocs(arranged(before), doc);
+    const found = result.changes.length ? result : null;
+    if (cache.doc === doc) cache.byHash.set(entry.before, found);
+    return found;
   }
 
   const paint = (set: DecorationSet) => editor.view.dispatch(editor.state.tr.setMeta(agentDiffKey, set).setMeta("addToHistory", false));
@@ -311,6 +329,8 @@ export function mountAgentDiff(header: HTMLElement, { editor, history, flush, ca
 
   async function openMenu() {
     menuOpen = true;
+    // Names made since the last comparison are in the history's entries.
+    entries = history.entries();
     more.setAttribute("aria-expanded", "true");
     menu.replaceChildren();
     const rect = cluster.getBoundingClientRect();
@@ -318,22 +338,42 @@ export function mountAgentDiff(header: HTMLElement, { editor, history, flush, ca
     menu.hidden = false;
     const current = selected();
     const stats = new Map<Entry, HTMLElement>();
-    for (const entry of entries.slice(0, MENU_ROWS)) {
+    const names = new Map<Entry, HTMLElement>();
+    const shown = entries.slice(0, MENU_ROWS);
+    for (const entry of shown) {
       const row = document.createElement("button");
       row.type = "button";
       row.setAttribute("role", "menuitemradio");
       row.setAttribute("aria-checked", String(entry === current));
+      const label = document.createElement("span");
+      label.className = "changes-label";
+      const name = document.createElement("span");
+      name.className = "changes-name";
+      const named = isNamed(entry);
+      name.textContent = named ? entry.title! : "Naming…";
+      if (!named) name.classList.add("changes-pending");
       const when = document.createElement("span");
       when.className = "changes-when";
       when.textContent = "Since " + whenLabel(entry.at);
+      label.append(name, when);
       const stat = document.createElement("span");
       stat.className = "changes-stat";
-      row.append(when, stat);
+      row.append(label, stat);
       row.addEventListener("click", () => void choose(entry));
       stats.set(entry, stat);
+      if (!named) names.set(entry, name);
       menu.append(row);
     }
+    const exporter = document.createElement("button");
+    exporter.type = "button";
+    exporter.className = "changes-export";
+    exporter.textContent = "Export history as a git repository…";
+    exporter.addEventListener("click", () => void exportHistory());
+    menu.append(exporter);
+
     for (const [entry, stat] of stats) {
+      // Let the window draw and answer clicks between the comparisons.
+      await new Promise<void>(resolve => setTimeout(resolve));
       const result = await compare(entry);
       if (!menuOpen) return;
       if (!result) {
@@ -348,6 +388,70 @@ export function mountAgentDiff(header: HTMLElement, { editor, history, flush, ca
       minus.className = "changes-removed";
       minus.textContent = "−" + result.deleted;
       stat.append(plus, " ", minus);
+    }
+    // Naming comes last: it reads and compares the texts again, and the numbers are what the list is for.
+    if (menuOpen) await nameEdits(names);
+  }
+
+  const isNamed = (entry: Entry) => entry.title !== undefined && entry.titleLast === entry.last;
+
+  /** The text an edit led to: what the next newer edit started from, or the file as the app last saw it. */
+  const resultOf = (entry: Entry) => {
+    const index = entries.indexOf(entry);
+    return index === 0 ? history.known() : entries[index - 1]?.before ?? null;
+  };
+
+  /** A name for the edit, and the text it led to. A name from the model is kept in the history. */
+  async function nameEdit(entry: Entry): Promise<{ title: string; text: string | null }> {
+    const after = resultOf(entry);
+    const [from, to] = await Promise.all([history.text(entry.before), after ? history.text(after) : null]);
+    if (from === null || to === null) return { title: "Edit", text: to };
+    if (isNamed(entry)) return { title: entry.title!, text: to };
+    const { title, model } = await editTitle(splitFrontMatter(from).body, splitFrontMatter(to).body, describe);
+    if (model) await history.title(entry.at, entry.last, title).catch(() => {});
+    return { title, text: to };
+  }
+
+  /** Runs `work` on the items, a few at a time. */
+  async function inParallel<T>(items: T[], work: (item: T) => Promise<void>, stop: () => boolean = () => false) {
+    const queue = [...items];
+    const worker = async () => {
+      for (let item = queue.shift(); item !== undefined && !stop(); item = queue.shift()) await work(item);
+    };
+    await Promise.all(Array.from({ length: NAMING }, worker));
+  }
+
+  /** Gives the edits without a name one, a few at a time, as the model answers. */
+  async function nameEdits(names: Map<Entry, HTMLElement>) {
+    await inParallel([...names.keys()], async entry => {
+      const { title } = await nameEdit(entry);
+      const element = names.get(entry)!;
+      element.textContent = title;
+      element.classList.remove("changes-pending");
+      element.title = title;
+    }, () => !menuOpen);
+  }
+
+  /** Every recorded text with the name of the edit that led to it, oldest first, as a git repository. */
+  async function exportHistory() {
+    closeMenu();
+    try {
+      await flush();
+      const all = [...entries];
+      const versions: { at: number; message: string; text: string }[] = [];
+      const oldest = all[all.length - 1];
+      if (!oldest) return;
+      const start = await history.text(oldest.before);
+      if (start !== null) versions.push({ at: oldest.at, message: "Version before the first recorded edit", text: start });
+      const results = new Map<Entry, { title: string; text: string | null }>();
+      await inParallel(all, async entry => void results.set(entry, await nameEdit(entry)));
+      for (const entry of [...all].reverse()) {
+        const result = results.get(entry)!;
+        if (result.text !== null) versions.push({ at: entry.last, message: result.title, text: result.text });
+      }
+      await exportVersions(versions);
+    } catch (error) {
+      console.warn("Could not export the edit history", error);
     }
   }
 

@@ -208,6 +208,8 @@ async function main() {
       if (conflict) throw new Error("The file changed outside Athens Light. Resolve that first.");
     },
     canEdit: () => !unsupportedSyntaxName,
+    describe: diff => invoke<string | null>("history_edit_title", { diff }),
+    exportVersions: versions => invoke("history_export", { name: baseName(path).replace(/\.[^.]+$/, "") + " history", fileName: baseName(path), versions }),
   });
   editor.on("destroy", () => { agentDiff.destroy(); history.destroy(); });
   const comments = mountComments(editor);

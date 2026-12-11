@@ -9,8 +9,8 @@ export const RETENTION_MS = 30 * 24 * 60 * 60_000;
 // A file this young is still having its first version written, which is not an edit of anything.
 export const CREATION_MS = 15 * 60_000;
 
-/** The text before an edit (a hash into the store), when the edit began, and when it last wrote. */
-export type Entry = { at: number; last: number; before: string };
+/** The text before an edit (a hash into the store), when the edit began, and when it last wrote. The title is a short name for the edit, made when it had last written at `titleLast`. */
+export type Entry = { at: number; last: number; before: string; title?: string; titleLast?: number };
 /** A text of the user's own that an outside write replaced or merged into, kept so it can always be recovered. */
 export type Kept = { at: number; hash: string };
 /** known: the text the app last saw on disk, to notice changes made while the app was closed. Newest entry first. */
@@ -23,9 +23,14 @@ export function parseIndex(json: unknown): Index {
   try {
     const data = JSON.parse(json);
     if (data?.version !== 1 || !Array.isArray(data.entries)) return emptyIndex();
-    const entries: Entry[] = data.entries.filter(
-      (e: any) => typeof e?.at === "number" && typeof e?.last === "number" && typeof e?.before === "string",
-    );
+    const entries: Entry[] = data.entries
+      .filter((e: any) => typeof e?.at === "number" && typeof e?.last === "number" && typeof e?.before === "string")
+      .map((e: any) => ({
+        at: e.at,
+        last: e.last,
+        before: e.before,
+        ...(typeof e.title === "string" && typeof e.titleLast === "number" ? { title: e.title, titleLast: e.titleLast } : {}),
+      }));
     const kept: Kept[] = Array.isArray(data.kept) ? data.kept.filter((k: any) => typeof k?.at === "number" && typeof k?.hash === "string") : [];
     return { version: 1, known: typeof data.known === "string" ? data.known : null, entries, ...(kept.length ? { kept } : {}) };
   } catch {
@@ -57,6 +62,11 @@ export function recordWrite(index: Index, before: string, after: string, now: nu
   const entries =
     newest && !own && now - newest.last < QUIET_MS ? [{ ...newest, last: now }, ...older] : [{ at: now, last: now, before }, ...index.entries];
   return trim({ ...index, known: after, entries }, now);
+}
+
+/** Names the edit that began at `at`, unless that edit has written again since `last`. */
+export function recordTitle(index: Index, at: number, last: number, title: string): Index {
+  return { ...index, entries: index.entries.map(e => (e.at === at && e.last === last ? { ...e, title, titleLast: last } : e)) };
 }
 
 /** The user's own text, which an outside write is about to replace or merge into. */
@@ -144,6 +154,12 @@ export function createHistory(backend: HistoryBackend, now: () => number = () =>
         return first ? { ...current, known: next } : recordWrite(current, old, next, now(), own);
       });
     },
+    /** The edit that began at `at` is called `title`. */
+    async title(at: number, last: number, title: string) {
+      await update(current => recordTitle(current, at, last, title));
+    },
+    /** The text the app last saw on disk, which is what the newest edit led to. */
+    known: (): string | null => index.known,
     /** The window holds this text of the user's own, and an outside write is about to replace or merge into it. */
     async keep(text: string) {
       await update(async current => recordKept(current, await store(text), now()));

@@ -1,6 +1,9 @@
 import type { Editor } from "@tiptap/core";
 import "./diff-minimap.css";
 
+// Essays with more text than this are drawn as lines instead of words.
+const COARSE_FROM = 30_000;
+
 /** A projection of the rendered essay, not a second editor or a copy of its document. */
 export function mountDiffMinimap(editor: Editor, navigated: (top: number) => void) {
   const root = document.createElement("nav");
@@ -51,6 +54,8 @@ export function mountDiffMinimap(editor: Editor, navigated: (top: number) => voi
     ctx.scale(ratio, ratio);
     ctx.fillStyle = getComputedStyle(dom).color;
     ctx.globalAlpha = 0.24;
+    // Measuring every word of a long essay takes seconds, and its words are too small to read anyway: one bar per line.
+    const coarse = dom.textContent!.length > COARSE_FROM;
     // Keep the real line breaks and paragraph shapes, even in lists, tables and footnotes.
     const walker = document.createTreeWalker(dom, NodeFilter.SHOW_TEXT);
     const range = document.createRange();
@@ -59,6 +64,15 @@ export function mountDiffMinimap(editor: Editor, navigated: (top: number) => voi
       if (parent.closest("[aria-hidden=true], .image-selection-overlay")) continue;
       const style = getComputedStyle(parent);
       if (style.display === "none" || style.visibility === "hidden") continue;
+      if (coarse) {
+        if (!node.textContent!.trim()) continue;
+        range.selectNodeContents(node);
+        for (const rect of range.getClientRects()) {
+          if (!rect.width || !rect.height) continue;
+          ctx.fillRect((rect.left - bounds.left) * scaleX, (rect.top + rect.height * 0.3 - bounds.top) * scaleY, rect.width * scaleX, Math.max(0.5, rect.height * 0.5 * scaleY));
+        }
+        continue;
+      }
       ctx.font = `${style.fontWeight} ${parseFloat(style.fontSize) * scaleY}px ${style.fontFamily}`;
       for (const word of node.textContent!.matchAll(/\S+/g)) {
         range.setStart(node, word.index!);

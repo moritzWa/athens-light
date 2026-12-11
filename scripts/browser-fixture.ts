@@ -74,7 +74,7 @@ export async function browserFixture(source: string, assetDirectory?: string, fi
     const errors: string[] = [];
     page.on("pageerror", error => { errors.push(error.message); console.error(error.message); });
     await page.addInitScript(({ source, assetDirectory, file }) => {
-      const state = { disk: source, writes: [] as string[], opens: [] as string[], copies: [] as string[], imageCopies: [] as string[], imageChecks: [] as string[][], fileChecks: 0, sideFiles: [] as { path: string; content: string }[], failImageCopy: false, git: { repo: false, head: null as string | null, suggestion: null as string | null, commitError: "", commits: [] as string[], info: 0 }, speech: [] as { text: string; language: string }[], speechError: "" };
+      const state = { disk: source, writes: [] as string[], opens: [] as string[], copies: [] as string[], imageCopies: [] as string[], imageChecks: [] as string[][], fileChecks: 0, sideFiles: [] as { path: string; content: string }[], failImageCopy: false, git: { repo: false, head: null as string | null, suggestion: null as string | null, commitError: "", commits: [] as string[], info: 0 }, speech: [] as { text: string; language: string }[], speechError: "", titleRequests: [] as string[], exports: [] as any[], titleReply: null as string | null };
       // Silent audio with one mark per word, so reading runs without making any sound.
       const silentSpeech = (text: string) => {
         const marks: { start: number; end: number; start_time: number }[] = [];
@@ -144,6 +144,8 @@ export async function browserFixture(source: string, assetDirectory?: string, fi
             for (const key of Object.keys(localStorage)) if (key.startsWith(prefix) && !args.keep.includes(key.slice(prefix.length))) localStorage.removeItem(key);
             return null;
           }
+          if (command === "history_export") { state.exports.push(args); return "/exported"; }
+          if (command === "history_edit_title") { state.titleRequests.push(args.diff); return state.titleReply; }
           if (command === "font_size") return 12;
           if (command === "speech_synthesize") {
             state.speech.push({ text: args.text, language: args.language });

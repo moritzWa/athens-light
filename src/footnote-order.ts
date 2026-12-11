@@ -16,7 +16,15 @@ export function footnoteSnapshot(node: DocumentNode): JSONContent {
   return JSON.parse(JSON.stringify(node.toJSON(), (name, value) => name === "definition" ? undefined : value));
 }
 
-export function footnoteNumbers(doc: DocumentNode) {
+// A document never changes in place, and every footnote reference asks for these numbers.
+const numberedDocs = new WeakMap<DocumentNode, Map<string, number>>();
+export function footnoteNumbers(doc: DocumentNode): ReadonlyMap<string, number> {
+  let numbered = numberedDocs.get(doc);
+  if (!numbered) numberedDocs.set(doc, (numbered = numberFootnotes(doc)));
+  return numbered;
+}
+
+function numberFootnotes(doc: DocumentNode) {
   const result = new Map<string, number>();
   const notes = new Map<string, DocumentNode>();
   doc.descendants(node => {

@@ -511,6 +511,8 @@ pub fn run() {
             git::git_commit_info,
             git::git_commit,
             git::git_commit_message,
+            git::history_edit_title,
+            history::history_export,
             pick_image,
             image_clipboard::copy_image_to_clipboard,
             open_url,

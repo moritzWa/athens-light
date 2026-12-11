@@ -151,12 +151,45 @@ try {
   const more = page.locator("#changes-more");
   await more.waitFor();
   await more.click();
-  const rows = page.locator("#changes-menu button");
+  const rows = page.locator("#changes-menu button[role=menuitemradio]");
   await rows.nth(1).locator(".changes-stat").getByText("+9").waitFor();
   assert.equal(await rows.count(), 2);
   assert.match((await rows.nth(0).locator(".changes-stat").textContent())!, /\+3\s*−0/);
   assert.match((await rows.nth(1).locator(".changes-stat").textContent())!, /\+9\s*−6/);
   assert.equal(await rows.nth(0).getAttribute("aria-checked"), "true");
+
+  // Edits get a name. Without a model it says how many words went and came; the model's name is kept.
+  const names = page.locator("#changes-menu .changes-name");
+  const named = () => page.waitForFunction(() => [...document.querySelectorAll("#changes-menu .changes-name")].every(n => !n.classList.contains("changes-pending")));
+  await named();
+  assert.match((await names.nth(0).textContent())!, /added|deleted/i);
+  assert.equal((await stored()).entries[0].title, undefined, "a local summary was stored as the name");
+  await page.keyboard.press("Escape");
+  await page.evaluate(() => { (window as any).__fixture.titleReply = "Added acquisition stories"; });
+  await more.click();
+  await page.waitForFunction(() => document.querySelector("#changes-menu .changes-name")?.textContent === "Added acquisition stories");
+  await named();
+  assert.equal((await stored()).entries[0].title, "Added acquisition stories");
+  assert((await state(page)).titleRequests[0].includes("\n+ ") || (await state(page)).titleRequests[0].startsWith("+ ") || (await state(page)).titleRequests[0].startsWith("- "), "the model was not given the removed and added lines");
+  const asked = (await state(page)).titleRequests.length;
+  await page.keyboard.press("Escape");
+  await more.click();
+  await named();
+  assert.equal((await names.nth(0).textContent()), "Added acquisition stories");
+  assert.equal((await state(page)).titleRequests.length, asked, "a named edit was named again");
+
+  // The history can be exported: every version, oldest first, each named after the edit that led to it.
+  await page.locator("#changes-menu .changes-export").click();
+  await page.waitForFunction(() => (window as any).__fixture.exports.length === 1);
+  const exported = (await state(page)).exports[0];
+  assert.equal(exported.fileName, "note.md");
+  assert.equal(exported.versions.length, 3);
+  assert.equal(exported.versions[0].message, "Version before the first recorded edit");
+  assert.equal(exported.versions[2].message, "Added acquisition stories");
+  assert.equal(exported.versions[2].text, await readFile(file, "utf8"));
+  assert.equal(await page.locator("#changes-menu").isVisible(), false);
+  await more.click();
+  await rows.nth(0).waitFor();
   await rows.nth(0).click();
   await page.locator(".agent-added").first().waitFor();
   assert.deepEqual(await texts(page, ".agent-added"), [", edited while closed"]);

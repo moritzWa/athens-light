@@ -685,7 +685,33 @@ th p {
 #changes-menu button:hover {
   background: var(--code-bg);
 }
-#changes-menu button[aria-checked="true"] .changes-when {
+#changes-menu .changes-export {
+  margin-top: 4px;
+  border-top: 1px solid var(--line);
+  border-radius: 0 0 6px 6px;
+  color: var(--muted);
+  font-size: 12px;
+}
+.changes-label {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 2px;
+}
+.changes-name {
+  overflow: hidden;
+  max-width: 300px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.changes-pending {
+  color: var(--muted);
+}
+.changes-when {
+  color: var(--muted);
+  font-size: 12px;
+}
+#changes-menu button[aria-checked="true"] .changes-name {
   font-weight: 600;
 }
 .changes-stat {

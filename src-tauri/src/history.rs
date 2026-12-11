@@ -3,8 +3,12 @@ use std::{
     path::{Path, PathBuf},
 };
 
+use std::process::Command;
+
+use serde::Deserialize;
 use sha2::{Digest, Sha256};
-use tauri::{AppHandle, Manager};
+use tauri::{AppHandle, Manager, WebviewWindow};
+use tauri_plugin_dialog::DialogExt;
 
 // One folder per document under the app data folder, named after the document's path.
 // It holds index.json and the saved texts, each named by the SHA-256 of its content.
@@ -114,6 +118,92 @@ pub fn history_prune(app: AppHandle, path: String, keep: Vec<String>) -> Result<
     prune_in(&root(&app)?, &path, &keep)
 }
 
+/// One saved text of a document, with the name of the edit that led to it.
+#[derive(Deserialize)]
+pub struct Version {
+    /// When the edit last wrote, in milliseconds since the epoch.
+    at: i64,
+    message: String,
+    text: String,
+}
+
+fn free_folder(parent: &Path, name: &str) -> PathBuf {
+    let mut folder = parent.join(name);
+    let mut n = 2;
+    while folder.exists() {
+        folder = parent.join(format!("{name} {n}"));
+        n += 1;
+    }
+    folder
+}
+
+fn run_git(folder: &Path, date: Option<&str>, args: &[&str]) -> Result<(), String> {
+    let mut command = Command::new("git");
+    command
+        .arg("-C")
+        .arg(folder)
+        .args(["-c", "user.name=Athens Light", "-c", "user.email=athens-light@localhost"])
+        .args(["-c", "commit.gpgsign=false", "-c", "core.autocrlf=false"])
+        .args(args)
+        .env("GIT_TERMINAL_PROMPT", "0")
+        .stdin(std::process::Stdio::null());
+    if let Some(date) = date {
+        command.env("GIT_AUTHOR_DATE", date).env("GIT_COMMITTER_DATE", date);
+    }
+    let output = command.output().map_err(|e| format!("Could not run git: {e}"))?;
+    if output.status.success() {
+        Ok(())
+    } else {
+        Err(String::from_utf8_lossy(&output.stderr).trim().to_string())
+    }
+}
+
+// A new git repository in a new folder inside `parent`: one commit per version, oldest first,
+// so `git log` lists the edits by name and `git show` shows what each one changed.
+fn export_in(parent: &Path, name: &str, file_name: &str, versions: &[Version]) -> Result<PathBuf, String> {
+    let folder = free_folder(parent, name);
+    fs::create_dir_all(&folder).map_err(|e| e.to_string())?;
+    run_git(&folder, None, &["init", "-q"])?;
+    let mut last: Option<&str> = None;
+    for version in versions {
+        if last == Some(version.text.as_str()) {
+            continue;
+        }
+        fs::write(folder.join(file_name), &version.text).map_err(|e| e.to_string())?;
+        run_git(&folder, None, &["add", "--", file_name])?;
+        let date = format!("@{} +0000", version.at.div_euclid(1000));
+        run_git(&folder, Some(&date), &["commit", "-q", "--allow-empty-message", "-m", &version.message])?;
+        last = Some(&version.text);
+    }
+    Ok(folder)
+}
+
+/// Asks where to put it, then writes the edit history as a git repository. None when the dialog was cancelled.
+#[tauri::command]
+pub async fn history_export(
+    app: AppHandle,
+    window: WebviewWindow,
+    name: String,
+    file_name: String,
+    versions: Vec<Version>,
+) -> Result<Option<String>, String> {
+    let picked = app
+        .dialog()
+        .file()
+        .set_parent(&window)
+        .set_title("Export edit history to")
+        .blocking_pick_folder();
+    let Some(picked) = picked else {
+        return Ok(None);
+    };
+    let parent = picked.into_path().map_err(|e| e.to_string())?;
+    tauri::async_runtime::spawn_blocking(move || {
+        export_in(&parent, &name, &file_name, &versions).map(|folder| Some(folder.to_string_lossy().to_string()))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -171,6 +261,28 @@ mod tests {
         assert_eq!(read_blob_in(&root, "/a.md", B).as_deref(), Some("b"));
         assert!(read_index_in(&root, "/a.md").is_some());
         fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn exports_one_commit_per_changed_version() {
+        let parent = temp();
+        let version = |at: i64, message: &str, text: &str| Version { at, message: message.into(), text: text.into() };
+        let versions = [
+            version(1_000_000, "Earlier version", "one"),
+            version(2_000_000, "Added acquisition stories", "one\ntwo"),
+            version(3_000_000, "Same text again", "one\ntwo"),
+            version(4_000_000, "Cut the intro", "two"),
+        ];
+        let folder = export_in(&parent, "essay history", "essay.md", &versions).unwrap();
+        let log = Command::new("git").arg("-C").arg(&folder).args(["log", "--format=%s|%at"]).output().unwrap();
+        assert_eq!(
+            String::from_utf8_lossy(&log.stdout),
+            "Cut the intro|4000\nAdded acquisition stories|2000\nEarlier version|1000\n"
+        );
+        assert_eq!(fs::read_to_string(folder.join("essay.md")).unwrap(), "two");
+        // A second export does not touch the first.
+        assert_ne!(export_in(&parent, "essay history", "essay.md", &versions).unwrap(), folder);
+        fs::remove_dir_all(parent).unwrap();
     }
 
     #[test]
