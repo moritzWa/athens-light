@@ -22,7 +22,7 @@ fn root(app: &AppHandle) -> Result<PathBuf, String> {
         .map_err(|e| e.to_string())
 }
 
-fn folder(root: &Path, document: &str) -> PathBuf {
+pub(crate) fn folder(root: &Path, document: &str) -> PathBuf {
     let digest = Sha256::digest(document.as_bytes());
     let name: String = digest[..8].iter().map(|byte| format!("{byte:02x}")).collect();
     root.join(name)
@@ -45,7 +45,7 @@ fn write_atomic(path: &Path, text: &str) -> Result<(), String> {
     fs::rename(&temp, path).map_err(|e| e.to_string())
 }
 
-fn read_index_in(root: &Path, document: &str) -> Option<String> {
+pub(crate) fn read_index_in(root: &Path, document: &str) -> Option<String> {
     fs::read_to_string(folder(root, document).join(INDEX)).ok()
 }
 
@@ -53,7 +53,7 @@ fn write_index_in(root: &Path, document: &str, json: &str) -> Result<(), String>
     write_atomic(&folder(root, document).join(INDEX), json)
 }
 
-fn read_blob_in(root: &Path, document: &str, hash: &str) -> Option<String> {
+pub(crate) fn read_blob_in(root: &Path, document: &str, hash: &str) -> Option<String> {
     fs::read_to_string(folder(root, document).join(blob_name(hash).ok()?)).ok()
 }
 
@@ -114,8 +114,160 @@ pub fn history_write_blob(app: AppHandle, path: String, hash: String, text: Stri
 }
 
 #[tauri::command]
-pub fn history_prune(app: AppHandle, path: String, keep: Vec<String>) -> Result<(), String> {
-    prune_in(&root(&app)?, &path, &keep)
+pub fn history_prune(app: AppHandle, path: String, keep: Vec<String>, ids: Option<Vec<String>>) -> Result<(), String> {
+    let root = root(&app)?;
+    prune_in(&root, &path, &keep)?;
+    if let Some(ids) = ids {
+        prune_names_in(&root, &path, &ids);
+    }
+    Ok(())
+}
+
+// Explicit names, given to edits by agents (or anyone else) through `athens-light history name`.
+// Each name is a file of its own, so a program naming an edit never has to rewrite index.json,
+// which the window rewrites as a whole whenever it records something.
+//   names/<edit id>.json            the name of an edit that is in the index
+//   names/pending/<before hash>.json  a name given before the app recorded the edit it belongs to
+const NAMES: &str = "names";
+const PENDING: &str = "pending";
+pub const NAME_LIMIT: usize = 100;
+
+/// The id of an edit: when it began and the text it started from. Neither ever changes, however
+/// many later writes join the edit, so the id is stable. The same formula is in history.ts.
+pub fn entry_id(at: i64, before: &str) -> String {
+    let mut digits = Vec::new();
+    let mut n = at.max(0) as u64;
+    loop {
+        digits.push(b"0123456789abcdefghijklmnopqrstuvwxyz"[(n % 36) as usize]);
+        n /= 36;
+        if n == 0 {
+            break;
+        }
+    }
+    digits.reverse();
+    let prefix: String = before.chars().take(8).collect();
+    format!("{}-{}", String::from_utf8(digits).unwrap_or_default(), prefix)
+}
+
+fn names_folder(root: &Path, document: &str) -> PathBuf {
+    folder(root, document).join(NAMES)
+}
+
+/// One line, collapsed whitespace, at most NAME_LIMIT characters. None when nothing is left.
+pub fn clean_name(name: &str) -> Option<String> {
+    let line = name.split_whitespace().collect::<Vec<_>>().join(" ");
+    if line.is_empty() {
+        None
+    } else {
+        Some(line.chars().take(NAME_LIMIT).collect())
+    }
+}
+
+fn valid_id(id: &str) -> bool {
+    !id.is_empty() && id.len() <= 40 && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
+}
+
+fn name_record(id: &str, name: &str, by: &str, at: i64) -> String {
+    serde_json::json!({ "id": id, "name": name, "by": by, "at": at }).to_string()
+}
+
+/// Names the edit `id`. An empty name takes the explicit name away, so the automatic one shows again.
+pub fn write_name_in(root: &Path, document: &str, id: &str, name: &str, by: &str, now: i64) -> Result<(), String> {
+    if !valid_id(id) {
+        return Err("Invalid edit id".into());
+    }
+    let path = names_folder(root, document).join(format!("{id}.json"));
+    match clean_name(name) {
+        Some(name) => write_atomic(&path, &name_record(id, &name, by, now)),
+        None => {
+            let _ = fs::remove_file(path);
+            Ok(())
+        }
+    }
+}
+
+/// A name for the edit that is about to be recorded: the one that starts from the text `before`.
+pub fn write_pending_in(root: &Path, document: &str, before: &str, name: &str, by: &str, now: i64) -> Result<(), String> {
+    let key = blob_name(before)?;
+    let key = key.trim_end_matches(".md");
+    let path = names_folder(root, document).join(PENDING).join(format!("{key}.json"));
+    let name = clean_name(name).ok_or("A pending name cannot be empty")?;
+    write_atomic(&path, &name_record(key, &name, by, now))
+}
+
+pub struct EntryRef {
+    pub id: String,
+    pub before: String,
+}
+
+/// Every explicit name by edit id. A pending name whose edit now exists becomes that edit's name.
+pub fn names_in(root: &Path, document: &str, entries: &[EntryRef]) -> serde_json::Map<String, serde_json::Value> {
+    let dir = names_folder(root, document);
+    let mut found = serde_json::Map::new();
+    for entry in entries {
+        if !valid_id(&entry.id) {
+            continue;
+        }
+        let path = dir.join(format!("{}.json", entry.id));
+        if !path.exists() {
+            let Ok(key) = blob_name(&entry.before) else { continue };
+            let pending = dir.join(PENDING).join(format!("{}.json", key.trim_end_matches(".md")));
+            if let Some(record) = fs::read_to_string(&pending).ok().and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok()) {
+                let name = record["name"].as_str().unwrap_or("");
+                let by = record["by"].as_str().unwrap_or("agent");
+                let at = record["at"].as_i64().unwrap_or(0);
+                if write_name_in(root, document, &entry.id, name, by, at).is_ok() {
+                    let _ = fs::remove_file(&pending);
+                }
+            }
+        }
+        if let Some(record) = fs::read_to_string(&path).ok().and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok()) {
+            if record["name"].as_str().is_some() {
+                found.insert(entry.id.clone(), record);
+            }
+        }
+    }
+    found
+}
+
+/// Takes away the names of edits that were dropped from the history, and pending names that are a month old.
+pub fn prune_names_in(root: &Path, document: &str, ids: &[String]) {
+    let dir = names_folder(root, document);
+    if let Ok(entries) = fs::read_dir(&dir) {
+        for entry in entries.flatten() {
+            let name = entry.file_name().to_string_lossy().to_string();
+            if let Some(id) = name.strip_suffix(".json") {
+                if !ids.iter().any(|keep| keep == id) {
+                    let _ = fs::remove_file(entry.path());
+                }
+            }
+        }
+    }
+    if let Ok(entries) = fs::read_dir(dir.join(PENDING)) {
+        for entry in entries.flatten() {
+            let old = entry
+                .metadata()
+                .and_then(|m| m.modified())
+                .ok()
+                .and_then(|t| t.elapsed().ok())
+                .is_some_and(|age| age.as_secs() > 30 * 24 * 3600);
+            if old {
+                let _ = fs::remove_file(entry.path());
+            }
+        }
+    }
+}
+
+#[derive(Deserialize)]
+pub struct EntryArg {
+    id: String,
+    before: String,
+}
+
+#[tauri::command]
+pub fn history_names(app: AppHandle, path: String, entries: Vec<EntryArg>) -> Result<serde_json::Value, String> {
+    let refs: Vec<EntryRef> = entries.into_iter().map(|e| EntryRef { id: e.id, before: e.before }).collect();
+    Ok(serde_json::Value::Object(names_in(&root(&app)?, &path, &refs)))
 }
 
 /// One saved text of a document, with the name of the edit that led to it.

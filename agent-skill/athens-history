@@ -1,0 +1,13 @@
+#!/bin/sh
+# Runs Athens Light's history command without opening a window:
+#   athens-history list <file>
+#   athens-history show <file> <id|latest>
+#   athens-history name <file> <id|latest> "Added acquisition stories"
+# Run it with --help for the details.
+for app in "/Applications/Athens Light.app" "$HOME/Applications/Athens Light.app"; do
+  bin="$app/Contents/MacOS/athens-light"
+  if [ -x "$bin" ]; then exec "$bin" history "$@"; fi
+done
+if command -v athens-light >/dev/null 2>&1; then exec athens-light history "$@"; fi
+echo "athens-history: Athens Light is not installed in /Applications." >&2
+exit 1

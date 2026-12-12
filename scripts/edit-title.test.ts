@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { editLines, editTitle } from "../src/edit-title";
-import { createHistory, recordTitle, parseIndex } from "../src/history";
+import { createHistory, recordTitle, parseIndex, entryId } from "../src/history";
 
 const before = "# Essay\n\nIntro stays.\n\nOld claim to drop.\n\nEnd.\n";
 const after = "# Essay\n\nIntro stays.\n\nA story about an acquisition.\n\nEnd.\n";
@@ -32,6 +32,13 @@ test("a title belongs to the edit it was made for", () => {
   // The edit wrote again while the name was being made: the name is dropped.
   expect(recordTitle(index, 5, 8, "Late").entries[0].title).toBeUndefined();
   expect(parseIndex(JSON.stringify(named)).entries[0].title).toBe("Added stories");
+});
+
+test("an edit's id does not change when later writes join it, and matches the one the command line makes", () => {
+  // The same pair is asserted in history_cli.rs.
+  expect(entryId({ at: 1_000_000, before: "abcdef0123456789" })).toBe("lfls-abcdef01");
+  const edit = { at: 1_000_000, last: 1_000_000, before: "abcdef0123456789" };
+  expect(entryId({ ...edit, last: 9_000_000 } as any)).toBe(entryId(edit));
 });
 
 test("history stores the title", async () => {

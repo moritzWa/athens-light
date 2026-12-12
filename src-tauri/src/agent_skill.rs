@@ -11,7 +11,10 @@ use tauri::{AppHandle, Manager};
 // the agent's own skills, only for agents that are installed, and only after the user says yes.
 const SKILL: &str = include_str!("../../agent-skill/SKILL.md");
 const HOOK: &str = include_str!("../../agent-skill/stale-write-guard.py");
-const FILES: [(&str, &str); 2] = [("SKILL.md", SKILL), ("stale-write-guard.py", HOOK)];
+const HISTORY: &str = include_str!("../../agent-skill/athens-history");
+const FILES: [(&str, &str); 3] = [("SKILL.md", SKILL), ("stale-write-guard.py", HOOK), ("athens-history", HISTORY)];
+// Files agents run, so they must be executable.
+const EXECUTABLE: [&str; 1] = ["athens-history"];
 const STATE: &str = "agent-skill.txt";
 const INSTALLED: &str = "installed";
 const SKIPPED: &str = "skipped";
@@ -57,6 +60,10 @@ fn copy_files(target: &Path) -> Result<(), String> {
     for (name, text) in FILES {
         if fs::read_to_string(target.join(name)).ok().as_deref() != Some(text) {
             fs::write(target.join(name), text).map_err(|e| e.to_string())?;
+        }
+        if EXECUTABLE.contains(&name) {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(target.join(name), fs::Permissions::from_mode(0o755)).map_err(|e| e.to_string())?;
         }
     }
     Ok(())
@@ -149,6 +156,10 @@ mod tests {
         let skill = fs::read_to_string(home.join(".claude/skills/athens-light/SKILL.md")).unwrap();
         assert!(skill.starts_with("---\nname: athens-light"));
         assert!(home.join(".claude/skills/athens-light/stale-write-guard.py").exists());
+        // The history command is something agents run.
+        use std::os::unix::fs::PermissionsExt;
+        let mode = fs::metadata(home.join(".claude/skills/athens-light/athens-history")).unwrap().permissions().mode();
+        assert_eq!(mode & 0o111, 0o111);
         assert!(!home.join(".config/opencode").exists());
     }
 

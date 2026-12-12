@@ -139,6 +139,10 @@ export async function browserFixture(source: string, assetDirectory?: string, fi
           if (command === "history_write_index") { localStorage.setItem("history-index:" + args.path, args.json); return null; }
           if (command === "history_read_blob") return localStorage.getItem("history-blob:" + args.path + ":" + args.hash);
           if (command === "history_write_blob") { localStorage.setItem("history-blob:" + args.path + ":" + args.hash, args.text); return null; }
+          if (command === "history_names") {
+            const names = JSON.parse(localStorage.getItem("history-names:" + args.path) ?? "{}");
+            return Object.fromEntries(args.entries.filter((e: any) => names[e.id]).map((e: any) => [e.id, names[e.id]]));
+          }
           if (command === "history_prune") {
             const prefix = "history-blob:" + args.path + ":";
             for (const key of Object.keys(localStorage)) if (key.startsWith(prefix) && !args.keep.includes(key.slice(prefix.length))) localStorage.removeItem(key);

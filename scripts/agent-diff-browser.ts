@@ -150,6 +150,9 @@ try {
   assert.equal((await stored()).entries.length, 2);
   const more = page.locator("#changes-more");
   await more.waitFor();
+  // A name given on purpose (an agent ran `athens-light history name`) wins over the model's. The model is never asked about that edit.
+  const ids = (await stored()).entries.map((e: any) => e.at.toString(36) + "-" + e.before.slice(0, 8));
+  await page.evaluate(({ file, id }) => localStorage.setItem("history-names:" + file, JSON.stringify({ [id]: { name: "Rewrote the opening, by agent", by: "opencode" } })), { file, id: ids[1] });
   await more.click();
   const rows = page.locator("#changes-menu button[role=menuitemradio]");
   await rows.nth(1).locator(".changes-stat").getByText("+9").waitFor();
@@ -164,12 +167,17 @@ try {
   await named();
   assert.match((await names.nth(0).textContent())!, /added|deleted/i);
   assert.equal((await stored()).entries[0].title, undefined, "a local summary was stored as the name");
+  assert.equal(await page.locator("#changes-menu .changes-name").nth(1).textContent(), "Rewrote the opening, by agent");
+  assert.equal(await page.locator("#changes-menu .changes-name").nth(1).getAttribute("title"), "Named by opencode");
+  assert.equal((await state(page)).titleRequests.length, 1, "the model was asked about an edit that has an explicit name");
   await page.keyboard.press("Escape");
   await page.evaluate(() => { (window as any).__fixture.titleReply = "Added acquisition stories"; });
   await more.click();
   await page.waitForFunction(() => document.querySelector("#changes-menu .changes-name")?.textContent === "Added acquisition stories");
   await named();
   assert.equal((await stored()).entries[0].title, "Added acquisition stories");
+  assert.equal((await stored()).entries[1].title, undefined, "the model named an edit that has an explicit name");
+  assert.equal(await names.nth(1).textContent(), "Rewrote the opening, by agent");
   assert((await state(page)).titleRequests[0].includes("\n+ ") || (await state(page)).titleRequests[0].startsWith("+ ") || (await state(page)).titleRequests[0].startsWith("- "), "the model was not given the removed and added lines");
   const asked = (await state(page)).titleRequests.length;
   await page.keyboard.press("Escape");
@@ -185,6 +193,7 @@ try {
   assert.equal(exported.fileName, "note.md");
   assert.equal(exported.versions.length, 3);
   assert.equal(exported.versions[0].message, "Version before the first recorded edit");
+  assert.equal(exported.versions[1].message, "Rewrote the opening, by agent");
   assert.equal(exported.versions[2].message, "Added acquisition stories");
   assert.equal(exported.versions[2].text, await readFile(file, "utf8"));
   assert.equal(await page.locator("#changes-menu").isVisible(), false);

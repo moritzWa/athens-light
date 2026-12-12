@@ -4,7 +4,7 @@ import { EditorState, Plugin, PluginKey } from "@tiptap/pm/state";
 import { Decoration, DecorationSet } from "@tiptap/pm/view";
 import { changeRegions, diffDocs, type Change, type DocDiff } from "./agent-diff";
 import { splitFrontMatter } from "./frontmatter";
-import type { Entry, FileHistory } from "./history";
+import { entryId, type Entry, type ExplicitName, type FileHistory } from "./history";
 import { imageUrl } from "./images";
 import { mountDiffMinimap } from "./diff-minimap";
 import { editTitle } from "./edit-title";
@@ -331,6 +331,8 @@ export function mountAgentDiff(header: HTMLElement, { editor, history, flush, ca
     menuOpen = true;
     // Names made since the last comparison are in the history's entries.
     entries = history.entries();
+    explicit = await history.names();
+    if (!menuOpen) return;
     more.setAttribute("aria-expanded", "true");
     menu.replaceChildren();
     const rect = cluster.getBoundingClientRect();
@@ -350,8 +352,9 @@ export function mountAgentDiff(header: HTMLElement, { editor, history, flush, ca
       const name = document.createElement("span");
       name.className = "changes-name";
       const named = isNamed(entry);
-      name.textContent = named ? entry.title! : "Naming…";
-      if (!named) name.classList.add("changes-pending");
+      name.textContent = named ? nameOf(entry) : "Naming…";
+      if (named) name.title = nameNote(entry);
+      else name.classList.add("changes-pending");
       const when = document.createElement("span");
       when.className = "changes-when";
       when.textContent = "Since " + whenLabel(entry.at);
@@ -393,7 +396,15 @@ export function mountAgentDiff(header: HTMLElement, { editor, history, flush, ca
     if (menuOpen) await nameEdits(names);
   }
 
-  const isNamed = (entry: Entry) => entry.title !== undefined && entry.titleLast === entry.last;
+  // Names given on purpose (by an agent, say). They come first, and the model never renames those edits.
+  let explicit = new Map<string, ExplicitName>();
+  const explicitName = (entry: Entry) => explicit.get(entryId(entry));
+  const isNamed = (entry: Entry) => !!explicitName(entry) || (entry.title !== undefined && entry.titleLast === entry.last);
+  const nameOf = (entry: Entry) => explicitName(entry)?.name ?? entry.title!;
+  const nameNote = (entry: Entry) => {
+    const given = explicitName(entry);
+    return given ? "Named by " + given.by : "Named automatically";
+  };
 
   /** The text an edit led to: what the next newer edit started from, or the file as the app last saw it. */
   const resultOf = (entry: Entry) => {
@@ -406,7 +417,7 @@ export function mountAgentDiff(header: HTMLElement, { editor, history, flush, ca
     const after = resultOf(entry);
     const [from, to] = await Promise.all([history.text(entry.before), after ? history.text(after) : null]);
     if (from === null || to === null) return { title: "Edit", text: to };
-    if (isNamed(entry)) return { title: entry.title!, text: to };
+    if (isNamed(entry)) return { title: nameOf(entry), text: to };
     const { title, model } = await editTitle(splitFrontMatter(from).body, splitFrontMatter(to).body, describe);
     if (model) await history.title(entry.at, entry.last, title).catch(() => {});
     return { title, text: to };
@@ -428,7 +439,7 @@ export function mountAgentDiff(header: HTMLElement, { editor, history, flush, ca
       const element = names.get(entry)!;
       element.textContent = title;
       element.classList.remove("changes-pending");
-      element.title = title;
+      element.title = nameNote(entry);
     }, () => !menuOpen);
   }
 
@@ -437,6 +448,8 @@ export function mountAgentDiff(header: HTMLElement, { editor, history, flush, ca
     closeMenu();
     try {
       await flush();
+      entries = history.entries();
+      explicit = await history.names();
       const all = [...entries];
       const versions: { at: number; message: string; text: string }[] = [];
       const oldest = all[all.length - 1];

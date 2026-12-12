@@ -16,6 +16,12 @@ export type Kept = { at: number; hash: string };
 /** known: the text the app last saw on disk, to notice changes made while the app was closed. Newest entry first. */
 export type Index = { version: 1; known: string | null; entries: Entry[]; kept?: Kept[] };
 
+/** A name someone gave an edit on purpose, for instance an agent through `athens-light history name`. */
+export type ExplicitName = { name: string; by: string };
+
+/** The id of an edit: when it began and the first characters of the text it started from. Later writes joining the edit change neither. The same formula is in history.rs. */
+export const entryId = (e: Pick<Entry, "at" | "before">) => Math.max(0, Math.trunc(e.at)).toString(36) + "-" + e.before.slice(0, 8);
+
 export const emptyIndex = (): Index => ({ version: 1, known: null, entries: [] });
 
 export function parseIndex(json: unknown): Index {
@@ -93,7 +99,9 @@ export type HistoryBackend = {
   writeIndex: (json: string) => Promise<unknown>;
   readBlob: (hash: string) => Promise<unknown>;
   writeBlob: (hash: string, text: string) => Promise<unknown>;
-  prune: (keep: string[]) => Promise<unknown>;
+  prune: (keep: string[], ids: string[]) => Promise<unknown>;
+  // The explicit names of edits, by edit id. A name given before the edit was recorded is attached here.
+  names?: (entries: { id: string; before: string }[]) => Promise<unknown>;
   // When the file was created, in milliseconds since the epoch.
   created?: () => Promise<unknown>;
 };
@@ -111,7 +119,7 @@ export function createHistory(backend: HistoryBackend, now: () => number = () =>
       index = parseIndex(await backend.readIndex());
       index = await change(index);
       await backend.writeIndex(JSON.stringify(index));
-      await backend.prune(referenced(index));
+      await backend.prune(referenced(index), index.entries.map(entryId));
     });
     queue = run.catch(() => {});
     return run;
@@ -157,6 +165,20 @@ export function createHistory(backend: HistoryBackend, now: () => number = () =>
     /** The edit that began at `at` is called `title`. */
     async title(at: number, last: number, title: string) {
       await update(current => recordTitle(current, at, last, title));
+    },
+    /** The explicit names of the edits, by edit id; an edit nobody named is not in the map. */
+    async names(): Promise<Map<string, ExplicitName>> {
+      const found = new Map<string, ExplicitName>();
+      const asked = index.entries.map(e => ({ id: entryId(e), before: e.before }));
+      try {
+        const stored = (await backend.names?.(asked)) as Record<string, { name?: unknown; by?: unknown }> | null | undefined;
+        for (const [id, record] of Object.entries(stored ?? {})) {
+          if (typeof record?.name === "string" && record.name.trim()) found.set(id, { name: record.name, by: typeof record.by === "string" ? record.by : "agent" });
+        }
+      } catch {
+        /* Without names the automatic ones show. */
+      }
+      return found;
     },
     /** The text the app last saw on disk, which is what the newest edit led to. */
     known: (): string | null => index.known,

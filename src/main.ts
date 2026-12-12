@@ -94,7 +94,8 @@ async function main() {
     writeIndex: json => invoke("history_write_index", { path, json }),
     readBlob: hash => invoke("history_read_blob", { path, hash }),
     writeBlob: (hash, text) => invoke("history_write_blob", { path, hash, text }),
-    prune: keep => invoke("history_prune", { path, keep }),
+    prune: (keep, ids) => invoke("history_prune", { path, keep, ids }),
+    names: entries => invoke("history_names", { path, entries }),
     created: () => invoke("file_created", { path }),
   });
   try {

@@ -1,6 +1,7 @@
 mod agent_skill;
 mod git;
-mod history;
+pub mod history;
+pub mod history_cli;
 mod images;
 mod image_clipboard;
 mod image_versions;
@@ -513,6 +514,7 @@ pub fn run() {
             git::git_commit_message,
             git::history_edit_title,
             history::history_export,
+            history::history_names,
             pick_image,
             image_clipboard::copy_image_to_clipboard,
             open_url,
