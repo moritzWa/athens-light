@@ -1,5 +1,6 @@
 import { chromium, webkit, type Page } from "playwright";
 import { stat, readFile, writeFile } from "node:fs/promises";
+import { join } from "node:path";
 
 export async function openContextToolbar(page: Page) {
   await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
@@ -28,7 +29,10 @@ export async function swapDocument(page: Page, content: string) {
 }
 
 // With `file`, the document is a real file inside assetDirectory, so tests can change it the way other apps do.
-export async function browserFixture(source: string, assetDirectory?: string, file?: string) {
+// With `historyDirectory`, the edit history is read from a copy of a real history folder (index.json and the
+// saved texts) instead of localStorage, which is too small for long essays. Writes stay in memory.
+export async function browserFixture(source: string, assetDirectory?: string, file?: string, historyDirectory?: string) {
+  const historyWrites = new Map<string, string>();
   const bundle = await Bun.build({ entrypoints: [new URL("../src/main.ts", import.meta.url).pathname], target: "browser", format: "iife" });
   if (!bundle.success) throw new Error("Frontend bundle failed");
   const js = bundle.outputs.find(output => output.path.endsWith(".js"))!;
@@ -45,6 +49,14 @@ export async function browserFixture(source: string, assetDirectory?: string, fi
           try { const info = await stat(path, { bigint: true }); return `${info.size}:${info.mtimeNs}:${info.ctimeNs}:${info.ino}`; }
           catch { return null; }
         })));
+      }
+      if (historyDirectory && path === "/fixture-history") {
+        const key = url.searchParams.get("kind") === "index" ? "index.json" : url.searchParams.get("hash") + ".md";
+        if (!/^[0-9a-f]{64}\.md$|^index\.json$/.test(key)) throw new Error("Unexpected history key");
+        if (request.method === "POST") { historyWrites.set(key, await request.text()); return new Response("ok"); }
+        const written = historyWrites.get(key);
+        if (written !== undefined) return new Response(written);
+        try { return new Response(await readFile(join(historyDirectory, key), "utf8")); } catch { return new Response("", { status: 404 }); }
       }
       if (file && path === "/fixture-file") {
         if (url.searchParams.get("path") !== file) throw new Error("Unexpected fixture document path");
@@ -73,7 +85,7 @@ export async function browserFixture(source: string, assetDirectory?: string, fi
     const page = await browser.newPage({ viewport: { width: 820, height: 920 }, colorScheme: "light" });
     const errors: string[] = [];
     page.on("pageerror", error => { errors.push(error.message); console.error(error.message); });
-    await page.addInitScript(({ source, assetDirectory, file }) => {
+    await page.addInitScript(({ source, assetDirectory, file, realHistory }) => {
       const state = { disk: source, writes: [] as string[], opens: [] as string[], copies: [] as string[], imageCopies: [] as string[], imageChecks: [] as string[][], fileChecks: 0, sideFiles: [] as { path: string; content: string }[], failImageCopy: false, git: { repo: false, head: null as string | null, suggestion: null as string | null, commitError: "", commits: [] as string[], info: 0 }, speech: [] as { text: string; language: string }[], speechError: "", titleRequests: [] as string[], exports: [] as any[], titleReply: null as string | null };
       // Silent audio with one mark per word, so reading runs without making any sound.
       const silentSpeech = (text: string) => {
@@ -135,6 +147,14 @@ export async function browserFixture(source: string, assetDirectory?: string, fi
           }
           if (command === "file_modified") return Date.now();
           // The edit history lives in localStorage, so it survives a page reload the way the app data folder survives a restart.
+          if (realHistory) {
+            const url = (kind: string, hash = "") => "/fixture-history?kind=" + kind + "&hash=" + hash;
+            if (command === "history_read_index") return fetch(url("index")).then(r => r.ok ? r.text() : null);
+            if (command === "history_read_blob") return fetch(url("blob", args.hash)).then(r => r.ok ? r.text() : null);
+            if (command === "history_write_index") { await fetch(url("index"), { method: "POST", body: args.json }); return null; }
+            if (command === "history_write_blob") { await fetch(url("blob", args.hash), { method: "POST", body: args.text }); return null; }
+            if (command === "history_prune") return null;
+          }
           if (command === "history_read_index") return localStorage.getItem("history-index:" + args.path);
           if (command === "history_write_index") { localStorage.setItem("history-index:" + args.path, args.json); return null; }
           if (command === "history_read_blob") return localStorage.getItem("history-blob:" + args.path + ":" + args.hash);
@@ -164,7 +184,7 @@ export async function browserFixture(source: string, assetDirectory?: string, fi
           return 1;
         },
       };
-    }, { source, assetDirectory, file });
+    }, { source, assetDirectory, file, realHistory: !!historyDirectory });
     await page.goto(server.url.href);
     await page.locator(".ProseMirror").waitFor();
     return { page, errors, close: async () => { await browser?.close(); server.stop(true); } };

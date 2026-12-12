@@ -1,5 +1,6 @@
 import { Extension, type Editor } from "@tiptap/core";
-import type { Node as ProseMirrorNode } from "@tiptap/pm/model";
+import { Slice, type Node as ProseMirrorNode } from "@tiptap/pm/model";
+import { ReplaceStep } from "@tiptap/pm/transform";
 import { EditorState, Plugin, PluginKey } from "@tiptap/pm/state";
 import { Decoration, DecorationSet } from "@tiptap/pm/view";
 import { changeRegions, diffDocs, type Change, type DocDiff } from "./agent-diff";
@@ -196,7 +197,8 @@ export function mountAgentDiff(header: HTMLElement, { editor, history, flush, ca
   const arranged = (doc: ProseMirrorNode) => {
     try {
       const state = EditorState.create({ doc, plugins: editor.state.plugins });
-      return state.apply(state.tr.replaceWith(0, doc.content.size, doc.content).setMeta("preventUpdate", true)).doc;
+      // An empty step is enough to make the plugins arrange the document; replacing all of it would map every plugin's state across it.
+      return state.apply(state.tr.step(new ReplaceStep(0, 0, Slice.empty)).setMeta("preventUpdate", true)).doc;
     } catch {
       return doc;
     }
@@ -374,6 +376,8 @@ export function mountAgentDiff(header: HTMLElement, { editor, history, flush, ca
     exporter.addEventListener("click", () => void exportHistory());
     menu.append(exporter);
 
+    // Names are what the list is for, so they come first and are made while the numbers are worked out.
+    void nameEdits(names);
     for (const [entry, stat] of stats) {
       // Let the window draw and answer clicks between the comparisons.
       await new Promise<void>(resolve => setTimeout(resolve));
@@ -392,8 +396,7 @@ export function mountAgentDiff(header: HTMLElement, { editor, history, flush, ca
       minus.textContent = "−" + result.deleted;
       stat.append(plus, " ", minus);
     }
-    // Naming comes last: it reads and compares the texts again, and the numbers are what the list is for.
-    if (menuOpen) await nameEdits(names);
+
   }
 
   // Names given on purpose (by an agent, say). They come first, and the model never renames those edits.

@@ -17,9 +17,17 @@ export type Change =
 export type DocDiff = { changes: Change[]; added: number; deleted: number };
 
 type Token = { s: string; from: number; to: number };
-type Block = { text: string; start: number; end: number; before: number; after: number; tokens: Token[]; image?: { src: string; alt: string } };
+type Block = { text: string; start: number; end: number; before: number; after: number; tokens: Token[]; counts?: Map<string, number>; image?: { src: string; alt: string } };
 
+// A document never changes in place, and the open one is compared with every earlier version in turn.
+const blocksCache = new WeakMap<ProseMirrorNode, Block[]>();
 function blocksOf(doc: ProseMirrorNode): Block[] {
+  let blocks = blocksCache.get(doc);
+  if (!blocks) blocksCache.set(doc, (blocks = findBlocks(doc)));
+  return blocks;
+}
+
+function findBlocks(doc: ProseMirrorNode): Block[] {
   const blocks: Block[] = [];
   doc.descendants((node, pos) => {
     if (node.type.name === "image") {
@@ -79,17 +87,19 @@ export function commonPairs(a: string[], b: string[]): [number, number][] {
 function likeness(a: Block, b: Block) {
   if (a.image || b.image) return a.text === b.text ? 1 : 0;
   if (!a.tokens.length && !b.tokens.length) return 1;
-  const spare = new Map<string, number>();
-  for (const t of b.tokens) spare.set(t.s, (spare.get(t.s) ?? 0) + 1);
+  // Every pair of paragraphs in a stretch is compared, so each one's word counts are made once.
+  const [small, large] = [counted(a), counted(b)].sort((x, y) => x.size - y.size);
   let shared = 0;
-  for (const t of a.tokens) {
-    const left = spare.get(t.s) ?? 0;
-    if (left > 0) {
-      spare.set(t.s, left - 1);
-      shared++;
-    }
-  }
+  for (const [word, count] of small) shared += Math.min(count, large.get(word) ?? 0);
   return (2 * shared) / (a.tokens.length + b.tokens.length);
+}
+
+function counted(block: Block) {
+  if (!block.counts) {
+    block.counts = new Map();
+    for (const t of block.tokens) block.counts.set(t.s, (block.counts.get(t.s) ?? 0) + 1);
+  }
+  return block.counts;
 }
 
 type Step = { old?: number; new?: number };
