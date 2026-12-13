@@ -7,7 +7,7 @@ const schema = new Schema({
   nodes: {
     doc: { content: "block+" },
     paragraph: { group: "block", content: "inline*" },
-    heading: { group: "block", content: "inline*" },
+    heading: { group: "block", content: "inline*", attrs: { level: { default: 2 } } },
     image: { group: "block", atom: true, attrs: { src: {}, alt: { default: "" }, title: { default: null } } },
     text: { group: "inline" },
   },
@@ -50,6 +50,19 @@ test("a deleted last paragraph goes after the last one", () => {
   const before = doc("Keep.", "Gone at the end.");
   const after = doc("Keep.");
   expect(diffDocs(before, after).changes).toEqual([{ kind: "deleted", pos: after.content.size, text: "Gone at the end.", block: true }]);
+});
+
+test("deleted headings retain their level, without turning paragraph deletions into headings", () => {
+  for (const level of [1, 2, 3, 4, 5, 6]) {
+    const before = schema.node("doc", null, [
+      schema.node("heading", { level }, [schema.text("A listing that raised no money")]),
+      ...doc("Removed paragraph.", "Keep.").content.content,
+    ]);
+    expect(diffDocs(before, doc("Keep.")).changes).toEqual([
+      { kind: "deleted", pos: 0, text: "A listing that raised no money", block: true, headingLevel: level },
+      { kind: "deleted", pos: 0, text: "Removed paragraph.", block: true },
+    ]);
+  }
 });
 
 test("an added paragraph is highlighted and nothing is deleted", () => {

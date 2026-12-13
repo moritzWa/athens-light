@@ -56,12 +56,13 @@ function decorate(editor: Editor, changes: Change[]) {
         list.push(change.block ? Decoration.node(change.from, change.to, { class: "agent-added-image" }) : Decoration.inline(change.from, change.to, { class: "agent-added" }));
       }
     } else if (change.pos <= size) {
-      const { text, block, image } = change;
+      const { text, block, image, headingLevel } = change;
       list.push(
         Decoration.widget(
           change.pos,
           () => {
-            const element = document.createElement(block ? "div" : "span");
+            const tag = block && headingLevel ? `h${Math.max(1, Math.min(6, headingLevel))}` : block ? "div" : "span";
+            const element = document.createElement(tag);
             element.className = block ? "agent-deleted-block" : "agent-deleted";
             element.contentEditable = "false";
             if (image) {

@@ -512,6 +512,25 @@ th p {
 #titlebar.can-commit #changes {
   right: 96px;
 }
+/* The filename shares the header with the controls, not the space underneath them. */
+#titlebar.has-changes {
+  justify-content: flex-start;
+  padding-left: 78px;
+  box-sizing: border-box;
+  --title-actions: 34px;
+}
+#titlebar.has-changes.can-commit { --title-actions: 116px; }
+#titlebar.has-changes #title,
+#titlebar.has-changes #title-input {
+  min-width: 0;
+  max-width: max(0px, calc(100% - var(--changes-offset, 0px) - var(--title-actions)));
+  box-sizing: border-box;
+}
+#titlebar.has-changes #title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 #changes[hidden],
 .changes-nav[hidden] {
   display: none;
@@ -611,6 +630,14 @@ th p {
 .agent-deleted-block {
   margin: 0 0 0.8em;
   padding: 0 2px;
+}
+h1.agent-deleted-block,
+h2.agent-deleted-block,
+h3.agent-deleted-block,
+h4.agent-deleted-block,
+h5.agent-deleted-block,
+h6.agent-deleted-block {
+  margin: 1.6em 0 0.5em;
 }
 @media (prefers-color-scheme: dark) {
   .agent-added {

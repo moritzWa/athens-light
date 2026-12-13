@@ -58,6 +58,8 @@ jobs:
           bunx playwright install chromium webkit
           PRODUCTION_FRONTEND=1 bun scripts/history-menu-browser.ts
           PRODUCTION_FRONTEND=1 BROWSER=webkit bun scripts/history-menu-browser.ts
+          PRODUCTION_FRONTEND=1 bun scripts/diff-presentation-browser.ts
+          PRODUCTION_FRONTEND=1 BROWSER=webkit bun scripts/diff-presentation-browser.ts
 
       - name: Import signing certificate
         run: |

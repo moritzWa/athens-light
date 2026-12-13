@@ -12,12 +12,12 @@ export type Change =
   /** Text that is in the new document. A block is a whole image, from just before it to just after it. */
   | { kind: "added"; from: number; to: number; block?: boolean }
   /** Text that only the old document had, drawn at a position of the new one. A block is a whole paragraph or image. */
-  | { kind: "deleted"; pos: number; text: string; block: boolean; image?: { src: string; alt: string } };
+  | { kind: "deleted"; pos: number; text: string; block: boolean; headingLevel?: number; image?: { src: string; alt: string } };
 
 export type DocDiff = { changes: Change[]; added: number; deleted: number };
 
 type Token = { s: string; from: number; to: number };
-type Block = { text: string; start: number; end: number; before: number; after: number; tokens: Token[]; counts?: Map<string, number>; image?: { src: string; alt: string } };
+type Block = { text: string; start: number; end: number; before: number; after: number; tokens: Token[]; counts?: Map<string, number>; headingLevel?: number; image?: { src: string; alt: string } };
 
 // A document never changes in place, and the open one is compared with every earlier version in turn.
 const blocksCache = new WeakMap<ProseMirrorNode, Block[]>();
@@ -42,7 +42,7 @@ function findBlocks(doc: ProseMirrorNode): Block[] {
     // One character per inline atom, so an offset in the text is an offset in the document.
     const text = node.textBetween(0, node.content.size, undefined, "\ufffc");
     const tokens = [...text.matchAll(TOKEN)].map(m => ({ s: m[0], from: m.index!, to: m.index! + m[0].length }));
-    blocks.push({ text, tokens, start: pos + 1, end: pos + 1 + node.content.size, before: pos, after: pos + node.nodeSize });
+    blocks.push({ text, tokens, start: pos + 1, end: pos + 1 + node.content.size, before: pos, after: pos + node.nodeSize, ...(node.type.name === "heading" ? { headingLevel: node.attrs.level } : {}) });
     return false;
   });
   return blocks;
@@ -208,7 +208,7 @@ export function diffDocs(oldDoc: ProseMirrorNode, newDoc: ProseMirrorNode): DocD
           continue;
         }
         deleted += countWords(block.tokens);
-        if (block.text.trim()) changes.push({ kind: "deleted", pos: blockPos(cursor), text: block.text, block: true });
+        if (block.text.trim()) changes.push({ kind: "deleted", pos: blockPos(cursor), text: block.text, block: true, ...(block.headingLevel ? { headingLevel: block.headingLevel } : {}) });
       } else addedTokens(b[step.new!], b[step.new!].tokens);
       if (step.new !== undefined) cursor++;
     }

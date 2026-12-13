@@ -32,8 +32,11 @@ export function mountDiffMinimap(editor: Editor, navigated: (top: number) => voi
     if (root.hidden) return;
     const start = Math.max(0, Math.min(height, window.scrollY - top));
     const end = Math.max(start, Math.min(height, window.scrollY + window.innerHeight - top));
-    viewport.style.top = `${start * scaleY}px`;
-    viewport.style.height = `${Math.max(3, (end - start) * scaleY)}px`;
+    // A whole screen can be less than a pixel in a long essay. Keep its centre accurate,
+    // but give the marker enough height to remain visible among dense edits.
+    const markerHeight = Math.min(root.clientHeight, Math.max(18, (end - start) * scaleY));
+    viewport.style.top = `${Math.max(0, Math.min(root.clientHeight - markerHeight, (start + end) * scaleY / 2 - markerHeight / 2))}px`;
+    viewport.style.height = `${markerHeight}px`;
   }
 
   function draw() {
