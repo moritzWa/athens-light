@@ -515,6 +515,7 @@ pub fn run() {
             git::history_edit_title,
             history::history_export,
             history::history_names,
+            history::history_diagnostic,
             pick_image,
             image_clipboard::copy_image_to_clipboard,
             open_url,

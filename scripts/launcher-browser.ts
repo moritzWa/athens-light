@@ -1,7 +1,8 @@
+import { workerBundlePlugin } from "./worker-bundle-plugin";
 import assert from "node:assert/strict";
 import { chromium } from "playwright";
 
-const bundle = await Bun.build({ entrypoints: [new URL("../src/main.ts", import.meta.url).pathname], target: "browser", format: "iife" });
+const bundle = await Bun.build({ entrypoints: [new URL("../src/main.ts", import.meta.url).pathname], target: "browser", format: "esm", plugins: [workerBundlePlugin] });
 if (!bundle.success) throw new Error("Frontend bundle failed");
 const js = bundle.outputs.find(output => output.path.endsWith(".js"))!;
 const css = bundle.outputs.find(output => output.path.endsWith(".css"))!;
@@ -11,7 +12,7 @@ const server = Bun.serve({
     const path = new URL(request.url).pathname;
     if (path === "/app.js") return new Response(js, { headers: { "content-type": "text/javascript; charset=utf-8" } });
     if (path === "/app.css") return new Response(css, { headers: { "content-type": "text/css; charset=utf-8" } });
-    return new Response("<!doctype html><html><head><meta charset='utf-8'><link rel='stylesheet' href='/app.css'></head><body><div id='editor'></div><script src='/app.js'></script></body></html>", { headers: { "content-type": "text/html; charset=utf-8" } });
+    return new Response("<!doctype html><html><head><meta charset='utf-8'><link rel='stylesheet' href='/app.css'></head><body><div id='editor'></div><script type='module' src='/app.js'></script></body></html>", { headers: { "content-type": "text/html; charset=utf-8" } });
   },
 });
 

@@ -1,3 +1,4 @@
+import { workerBundlePlugin } from "./worker-bundle-plugin";
 import { expect, test } from "bun:test";
 import { JSDOM } from "jsdom";
 
@@ -7,6 +8,7 @@ test("the app reloads editable comments, preserves them on save, and protects ra
     entrypoints: [new URL("../src/main.ts", import.meta.url).pathname],
     target: "browser",
     format: "iife",
+    plugins: [workerBundlePlugin],
   });
   expect(bundle.success).toBe(true);
   const script = await bundle.outputs.find(output => output.path.endsWith(".js"))!.text();
@@ -35,7 +37,8 @@ test("the app reloads editable comments, preserves them on save, and protects ra
   };
   const settle = () => new Promise(resolve => setTimeout(resolve, 10));
   try {
-    dom.window.eval(script);
+    // JSDOM evaluates a classic script; real module workers are covered by the browser suites.
+    dom.window.eval(script.replaceAll("import.meta.url", "location.href"));
     await settle();
     const editor = () => dom.window.document.querySelector(".ProseMirror")!;
     const save = async () => {

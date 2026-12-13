@@ -1,14 +1,13 @@
 import { Extension, type Editor } from "@tiptap/core";
-import { Slice, type Node as ProseMirrorNode } from "@tiptap/pm/model";
-import { ReplaceStep } from "@tiptap/pm/transform";
-import { EditorState, Plugin, PluginKey } from "@tiptap/pm/state";
+import type { Node as ProseMirrorNode } from "@tiptap/pm/model";
+import { Plugin, PluginKey } from "@tiptap/pm/state";
 import { Decoration, DecorationSet } from "@tiptap/pm/view";
-import { changeRegions, diffDocs, type Change, type DocDiff } from "./agent-diff";
+import { changeRegions, type Change, type DocDiff } from "./agent-diff";
 import { splitFrontMatter } from "./frontmatter";
 import { entryId, type Entry, type ExplicitName, type FileHistory } from "./history";
 import { imageUrl } from "./images";
 import { mountDiffMinimap } from "./diff-minimap";
-import { editTitle } from "./edit-title";
+import { historyWorker } from "./history-worker";
 
 // The Changes button shows for this long after the last outside write.
 export const EXPIRY_MS = 24 * 60 * 60_000;
@@ -183,26 +182,8 @@ export function mountAgentDiff(header: HTMLElement, { editor, history, flush, ca
 
   const selected = () => entries.find(entry => entry.at === selectedAt) ?? entries[0];
 
-  const parse = (markdown: string) => {
-    try {
-      const json = editor.markdown?.parse(markdown);
-      return json ? editor.schema.nodeFromJSON(json) : null;
-    } catch {
-      return null;
-    }
-  };
-
-  // The editor moves footnote definitions to the end and orders them by reference when it loads a file.
-  // The old text gets the same treatment, or every definition would count as moved.
-  const arranged = (doc: ProseMirrorNode) => {
-    try {
-      const state = EditorState.create({ doc, plugins: editor.state.plugins });
-      // An empty step is enough to make the plugins arrange the document; replacing all of it would map every plugin's state across it.
-      return state.apply(state.tr.step(new ReplaceStep(0, 0, Slice.empty)).setMeta("preventUpdate", true)).doc;
-    } catch {
-      return doc;
-    }
-  };
+  const comparisons = historyWorker();
+  const summaries = historyWorker();
 
   /** What changed from the text an entry holds to the document now; null when nothing did. */
   async function compare(entry: Entry | undefined): Promise<DocDiff | null> {
@@ -215,9 +196,8 @@ export function mountAgentDiff(header: HTMLElement, { editor, history, flush, ca
     }
     if (cache.byHash.has(entry.before)) return cache.byHash.get(entry.before)!;
     const text = await history.text(entry.before);
-    const before = text === null ? null : parse(splitFrontMatter(text).body);
-    if (!before) return null;
-    const result = diffDocs(arranged(before), doc);
+    if (text === null || stopped) return null;
+    const result = await comparisons.compare(entry.before, text, doc.toJSON());
     const found = result.changes.length ? result : null;
     if (cache.doc === doc) cache.byHash.set(entry.before, found);
     return found;
@@ -255,8 +235,10 @@ export function mountAgentDiff(header: HTMLElement, { editor, history, flush, ca
     const mine = ++seq;
     entries = history.entries();
     const recent = entries.length > 0 && Date.now() - entries[0].last < EXPIRY_MS;
+    const doc = editor.state.doc;
     const result = recent ? await compare(selected()) : null;
-    if (mine !== seq) return;
+    if (mine !== seq || stopped) return;
+    if (doc !== editor.state.doc) return sync();
     diff = result;
     regions = result ? changeRegions(editor.state.doc, result.changes) : [];
     if (!result) {
@@ -329,74 +311,62 @@ export function mountAgentDiff(header: HTMLElement, { editor, history, flush, ca
     more.setAttribute("aria-expanded", "false");
   }
 
-  async function openMenu() {
+  // Menu opening never loads snapshots, compares text or calls a model. Missing legacy metadata is
+  // backfilled by the background worker; until then the row is still clickable.
+  const menuRows = new Map<string, { name: HTMLElement; stat: HTMLElement }>();
+  function refreshRows() {
+    for (const entry of history.entries()) {
+      const row = menuRows.get(entryId(entry));
+      if (!row) continue;
+      const named = isNamed(entry);
+      row.name.textContent = named ? nameOf(entry) : entry.summary?.fallback ?? "Edit";
+      row.name.title = named ? nameNote(entry) : "Automatic summary";
+      const s = entry.summary;
+      row.stat.replaceChildren();
+      row.stat.title = "Words changed in this individual edit; click to compare its starting version with current";
+      if (s && s.after === entry.after) {
+        const plus = document.createElement("span"), minus = document.createElement("span");
+        plus.className = "changes-added"; plus.textContent = "+" + s.added;
+        minus.className = "changes-removed"; minus.textContent = "−" + s.deleted;
+        row.stat.append(plus, " ", minus);
+      } else row.stat.textContent = "…";
+    }
+  }
+  function openMenu() {
     menuOpen = true;
-    // Names made since the last comparison are in the history's entries.
     entries = history.entries();
-    explicit = await history.names();
-    if (!menuOpen) return;
     more.setAttribute("aria-expanded", "true");
     menu.replaceChildren();
+    menuRows.clear();
     const rect = cluster.getBoundingClientRect();
     menu.style.right = Math.max(8, window.innerWidth - rect.right) + "px";
     menu.hidden = false;
     const current = selected();
-    const stats = new Map<Entry, HTMLElement>();
-    const names = new Map<Entry, HTMLElement>();
-    const shown = entries.slice(0, MENU_ROWS);
-    for (const entry of shown) {
+    for (const entry of entries.slice(0, MENU_ROWS)) {
       const row = document.createElement("button");
       row.type = "button";
       row.setAttribute("role", "menuitemradio");
-      row.setAttribute("aria-checked", String(entry === current));
-      const label = document.createElement("span");
-      label.className = "changes-label";
-      const name = document.createElement("span");
-      name.className = "changes-name";
-      const named = isNamed(entry);
-      name.textContent = named ? nameOf(entry) : "Naming…";
-      if (named) name.title = nameNote(entry);
-      else name.classList.add("changes-pending");
-      const when = document.createElement("span");
-      when.className = "changes-when";
-      when.textContent = "Since " + whenLabel(entry.at);
+      row.setAttribute("aria-checked", String(entryId(entry) === (current && entryId(current))));
+      row.title = "Compare this version with current";
+      const label = document.createElement("span"); label.className = "changes-label";
+      const name = document.createElement("span"); name.className = "changes-name";
+      const when = document.createElement("span"); when.className = "changes-when";
+      when.textContent = "Edit " + whenLabel(entry.at);
       label.append(name, when);
-      const stat = document.createElement("span");
-      stat.className = "changes-stat";
+      const stat = document.createElement("span"); stat.className = "changes-stat";
       row.append(label, stat);
       row.addEventListener("click", () => void choose(entry));
-      stats.set(entry, stat);
-      if (!named) names.set(entry, name);
+      menuRows.set(entryId(entry), { name, stat });
       menu.append(row);
     }
     const exporter = document.createElement("button");
-    exporter.type = "button";
-    exporter.className = "changes-export";
+    exporter.type = "button"; exporter.className = "changes-export";
     exporter.textContent = "Export history as a git repository…";
     exporter.addEventListener("click", () => void exportHistory());
     menu.append(exporter);
-
-    // Names are what the list is for, so they come first and are made while the numbers are worked out.
-    void nameEdits(names);
-    for (const [entry, stat] of stats) {
-      // Let the window draw and answer clicks between the comparisons.
-      await new Promise<void>(resolve => setTimeout(resolve));
-      const result = await compare(entry);
-      if (!menuOpen) return;
-      if (!result) {
-        stat.textContent = "no change";
-        continue;
-      }
-      stat.replaceChildren();
-      const plus = document.createElement("span");
-      plus.className = "changes-added";
-      plus.textContent = "+" + result.added;
-      const minus = document.createElement("span");
-      minus.className = "changes-removed";
-      minus.textContent = "−" + result.deleted;
-      stat.append(plus, " ", minus);
-    }
-
+    refreshRows();
+    // Explicit names can change outside the app. Refresh metadata only, after the menu is painted.
+    void history.names().then(names => { explicit = names; if (menuOpen) refreshRows(); });
   }
 
   // Names given on purpose (by an agent, say). They come first, and the model never renames those edits.
@@ -411,8 +381,7 @@ export function mountAgentDiff(header: HTMLElement, { editor, history, flush, ca
 
   /** The text an edit led to: what the next newer edit started from, or the file as the app last saw it. */
   const resultOf = (entry: Entry) => {
-    const index = entries.indexOf(entry);
-    return index === 0 ? history.known() : entries[index - 1]?.before ?? null;
+    return entry.after ?? null;
   };
 
   /** A name for the edit, and the text it led to. A name from the model is kept in the history. */
@@ -421,9 +390,8 @@ export function mountAgentDiff(header: HTMLElement, { editor, history, flush, ca
     const [from, to] = await Promise.all([history.text(entry.before), after ? history.text(after) : null]);
     if (from === null || to === null) return { title: "Edit", text: to };
     if (isNamed(entry)) return { title: nameOf(entry), text: to };
-    const { title, model } = await editTitle(splitFrontMatter(from).body, splitFrontMatter(to).body, describe);
-    if (model) await history.title(entry.at, entry.last, title).catch(() => {});
-    return { title, text: to };
+    const result = await summaries.summary(entry.before, after!, from, to);
+    return { title: entry.summary?.fallback ?? result.fallback, text: to };
   }
 
   /** Runs `work` on the items, a few at a time. */
@@ -435,15 +403,77 @@ export function mountAgentDiff(header: HTMLElement, { editor, history, flush, ca
     await Promise.all(Array.from({ length: NAMING }, worker));
   }
 
-  /** Gives the edits without a name one, a few at a time, as the model answers. */
-  async function nameEdits(names: Map<Entry, HTMLElement>) {
-    await inParallel([...names.keys()], async entry => {
-      const { title } = await nameEdit(entry);
-      const element = names.get(entry)!;
-      element.textContent = title;
-      element.classList.remove("changes-pending");
-      element.title = nameNote(entry);
-    }, () => !menuOpen);
+  let stopped = false;
+  let preparing = false;
+  let prepareAgain = false;
+  let prepTimer: ReturnType<typeof setTimeout> | undefined;
+  const attemptedNames = new Set<string>();
+  const failedMetadata = new Map<string, number>();
+  const nameQueue: (() => Promise<void>)[] = [];
+  let naming = 0;
+  function pumpNames() {
+    while (!stopped && naming < NAMING && nameQueue.length) {
+      const task = nameQueue.shift()!;
+      naming++;
+      void task().catch(() => {}).finally(() => { naming--; pumpNames(); });
+    }
+  }
+  async function prepareMetadata() {
+    if (stopped) return;
+    if (preparing) { prepareAgain = true; return; }
+    preparing = true;
+    try {
+      explicit = await history.names();
+      for (const entry of [...history.entries()]) {
+        if (stopped || !entry.after) break;
+        const key = entryId(entry) + ":" + entry.after;
+        const needsSummary = entry.summary?.after !== entry.after;
+        const needsName = !isNamed(entry) && Date.now() >= (entry.summary?.nameRetryAt ?? 0) && !attemptedNames.has(key);
+        if ((!needsSummary && !needsName) || (failedMetadata.get(key) ?? 0) >= 2) continue;
+        try {
+          const [from, to] = await Promise.all([history.text(entry.before), history.text(entry.after)]);
+          if (stopped) break;
+          if (from === null || to === null) throw new Error("Missing history snapshot");
+          // All Markdown parsing, footnote normalization and word comparisons happen off the UI thread.
+          const result = await summaries.summary(entry.before, entry.after, from, to);
+          if (stopped) break;
+          const summary = { after: entry.after, added: result.added, deleted: result.deleted, fallback: result.fallback };
+          await history.summarize(entryId(entry), summary);
+          if (menuOpen) refreshRows();
+          if (needsName) {
+            attemptedNames.add(key);
+            // Persist counts first. Slow/offline naming never holds up other metadata or the menu.
+            nameQueue.push(async () => {
+              const names = await history.names();
+              if (names.has(entryId(entry))) return; // An agent may have named it since preparation started.
+              let title: string | null = null;
+              try { if (result.prompt) title = await describe(result.prompt); } catch { /* Persist a bounded retry, not another parse on every launch. */ }
+              if (stopped) return;
+              const named = typeof title === "string" && title.trim() ? title.trim() : undefined;
+              await history.summarize(entryId(entry), { ...summary, nameRetryAt: Date.now() + EXPIRY_MS }, named);
+              if (menuOpen) refreshRows();
+            });
+            pumpNames();
+          }
+        } catch (error) {
+          if (stopped) break;
+          const failures = (failedMetadata.get(key) ?? 0) + 1;
+          failedMetadata.set(key, failures);
+          if (failures < 2) prepareAgain = true;
+          console.warn("Could not prepare edit " + entryId(entry), error);
+        }
+      }
+    } catch (error) {
+      if (!stopped) console.warn("Could not prepare edit summaries", error);
+    } finally {
+      preparing = false;
+      if (prepareAgain && !stopped) { prepareAgain = false; scheduleMetadata(); }
+    }
+  }
+  function scheduleMetadata() {
+    if (stopped) return;
+    clearTimeout(prepTimer);
+    prepTimer = setTimeout(() => void prepareMetadata(), 750);
   }
 
   /** Every recorded text with the name of the edit that led to it, oldest first, as a git repository. */
@@ -465,6 +495,11 @@ export function mountAgentDiff(header: HTMLElement, { editor, history, flush, ca
         const result = results.get(entry)!;
         if (result.text !== null) versions.push({ at: entry.last, message: result.title, text: result.text });
       }
+      const savedHash = history.known();
+      if (savedHash && savedHash !== all[0]?.after) {
+        const saved = await history.text(savedHash);
+        if (saved !== null) versions.push({ at: Date.now(), message: "Current saved version", text: saved });
+      }
       await exportVersions(versions);
     } catch (error) {
       console.warn("Could not export the edit history", error);
@@ -483,7 +518,8 @@ export function mountAgentDiff(header: HTMLElement, { editor, history, flush, ca
   const expiry = window.setInterval(() => {
     if (entries.length && !open && Date.now() - entries[0].last > EXPIRY_MS) void sync();
   }, 30_000);
-  void sync();
+  void sync().catch(error => console.warn("Could not compare the latest edit", error));
+  scheduleMetadata();
 
   return {
     /** The file was rewritten from outside: it held "before", and the window now shows "after". */
@@ -495,6 +531,7 @@ export function mountAgentDiff(header: HTMLElement, { editor, history, flush, ca
         console.warn("Could not record the outside edit", error);
       }
       selectedAt = null;
+      scheduleMetadata();
       await sync();
     },
     isOpen: () => open,
@@ -521,6 +558,10 @@ export function mountAgentDiff(header: HTMLElement, { editor, history, flush, ca
       return false;
     },
     destroy() {
+      stopped = true;
+      clearTimeout(prepTimer);
+      comparisons.destroy();
+      summaries.destroy();
       minimap?.destroy();
       window.clearInterval(expiry);
       document.removeEventListener("pointerdown", outside, true);

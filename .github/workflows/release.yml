@@ -45,6 +45,20 @@ jobs:
 
       - run: bun test scripts
 
+      - run: bunx tsc --noEmit
+
+      - run: cargo test --lib
+        working-directory: src-tauri
+
+      # Exercise Vite's actual worker packaging, not just Bun's test bundle. CSS injection in an
+      # inline worker otherwise passes unit tests but fails at startup in the signed WebKit app.
+      - name: Test production history menu
+        run: |
+          bun run build
+          bunx playwright install chromium webkit
+          PRODUCTION_FRONTEND=1 bun scripts/history-menu-browser.ts
+          PRODUCTION_FRONTEND=1 BROWSER=webkit bun scripts/history-menu-browser.ts
+
       - name: Import signing certificate
         run: |
           test -n "$MACOS_CERT_P12" || { echo "MACOS_CERT_P12 secret is missing"; exit 1; }

@@ -1,3 +1,4 @@
+import { workerBundlePlugin } from "./worker-bundle-plugin";
 import { chromium, webkit, type Page } from "playwright";
 import { stat, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -33,10 +34,14 @@ export async function swapDocument(page: Page, content: string) {
 // saved texts) instead of localStorage, which is too small for long essays. Writes stay in memory.
 export async function browserFixture(source: string, assetDirectory?: string, file?: string, historyDirectory?: string) {
   const historyWrites = new Map<string, string>();
-  const bundle = await Bun.build({ entrypoints: [new URL("../src/main.ts", import.meta.url).pathname], target: "browser", format: "iife" });
+  const workerBundle = await Bun.build({ entrypoints: [new URL("../src/history.worker.ts", import.meta.url).pathname], target: "browser", format: "iife" });
+  if (!workerBundle.success) throw new Error("History worker bundle failed: " + workerBundle.logs);
+  const workerJS = workerBundle.outputs.find(o => o.path.endsWith(".js"))!;
+  const bundle = await Bun.build({ entrypoints: [new URL("../src/main.ts", import.meta.url).pathname], target: "browser", format: "iife", plugins: [workerBundlePlugin] });
   if (!bundle.success) throw new Error("Frontend bundle failed");
-  const js = bundle.outputs.find(output => output.path.endsWith(".js"))!;
-  const css = bundle.outputs.find(output => output.path.endsWith(".css"))!;
+  const prodAssets = process.env.PRODUCTION_FRONTEND ? [...new Bun.Glob("*").scanSync(new URL("../dist/assets", import.meta.url).pathname)] : [];
+  const js = prodAssets.length ? Bun.file(new URL("../dist/assets/" + prodAssets.find(p => p.endsWith(".js") && p.startsWith("index-")), import.meta.url)) : bundle.outputs.find(output => output.path.endsWith(".js"))!;
+  const css = prodAssets.length ? Bun.file(new URL("../dist/assets/" + prodAssets.find(p => p.endsWith(".css")), import.meta.url)) : bundle.outputs.find(output => output.path.endsWith(".css"))!;
   const server = Bun.serve({
     port: 0, hostname: "127.0.0.1",
     async fetch(request) {
@@ -70,6 +75,7 @@ export async function browserFixture(source: string, assetDirectory?: string, fi
         if (!await asset.exists()) return new Response("Image missing", { status: 404 });
         return new Response(asset, { headers: { "cache-control": "public, max-age=3600" } });
       }
+      if (path === "/history.worker.js") return new Response(workerJS, { headers: { "content-type": "text/javascript" } });
       if (path === "/app.js") return new Response(js, { headers: { "content-type": "text/javascript; charset=utf-8" } });
       if (path === "/app.css") return new Response(css, { headers: { "content-type": "text/css; charset=utf-8" } });
       if (path === "/fixture-image") return new Response('<svg xmlns="http://www.w3.org/2000/svg" width="240" height="100"><rect width="240" height="100" fill="#e8e8ed"/><text x="20" y="56" font-size="18">Image fixture</text></svg>', { headers: { "content-type": "image/svg+xml" } });
@@ -86,7 +92,7 @@ export async function browserFixture(source: string, assetDirectory?: string, fi
     const errors: string[] = [];
     page.on("pageerror", error => { errors.push(error.message); console.error(error.message); });
     await page.addInitScript(({ source, assetDirectory, file, realHistory }) => {
-      const state = { disk: source, writes: [] as string[], opens: [] as string[], copies: [] as string[], imageCopies: [] as string[], imageChecks: [] as string[][], fileChecks: 0, sideFiles: [] as { path: string; content: string }[], failImageCopy: false, git: { repo: false, head: null as string | null, suggestion: null as string | null, commitError: "", commits: [] as string[], info: 0 }, speech: [] as { text: string; language: string }[], speechError: "", titleRequests: [] as string[], exports: [] as any[], titleReply: null as string | null };
+      const state = { disk: source, writes: [] as string[], opens: [] as string[], copies: [] as string[], imageCopies: [] as string[], imageChecks: [] as string[][], fileChecks: 0, historyBlobReads: 0, sideFiles: [] as { path: string; content: string }[], failImageCopy: false, git: { repo: false, head: null as string | null, suggestion: null as string | null, commitError: "", commits: [] as string[], info: 0 }, speech: [] as { text: string; language: string }[], speechError: "", titleRequests: [] as string[], exports: [] as any[], titleReply: null as string | null };
       // Silent audio with one mark per word, so reading runs without making any sound.
       const silentSpeech = (text: string) => {
         const marks: { start: number; end: number; start_time: number }[] = [];
@@ -147,6 +153,7 @@ export async function browserFixture(source: string, assetDirectory?: string, fi
           }
           if (command === "file_modified") return Date.now();
           // The edit history lives in localStorage, so it survives a page reload the way the app data folder survives a restart.
+          if (command === "history_read_blob") state.historyBlobReads++;
           if (realHistory) {
             const url = (kind: string, hash = "") => "/fixture-history?kind=" + kind + "&hash=" + hash;
             if (command === "history_read_index") return fetch(url("index")).then(r => r.ok ? r.text() : null);

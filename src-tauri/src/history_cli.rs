@@ -39,6 +39,7 @@ pub struct Edit {
     pub at: i64,
     pub last: i64,
     pub before: String,
+    pub after: Option<String>,
     // A name the model made, kept while the edit has not written again since.
     pub model_title: Option<String>,
 }
@@ -83,7 +84,7 @@ fn parse_edits(index: &Value) -> Vec<Edit> {
                         (Some(title), Some(made)) if made == last => Some(title.to_string()),
                         _ => None,
                     };
-                    Some(Edit { id: entry_id(at, before), at, last, before: before.to_string(), model_title })
+                    Some(Edit { id: entry_id(at, before), at, last, before: before.to_string(), after: e["after"].as_str().map(str::to_string), model_title })
                 })
                 .collect()
         })
@@ -131,7 +132,7 @@ impl Doc {
 
     // The text an edit led to: what the next newer edit started from, or the text the app last saw.
     fn after_of(&self, index: usize) -> Option<String> {
-        let hash = if index == 0 { self.known.clone() } else { Some(self.edits[index - 1].before.clone()) }?;
+        let hash = self.edits[index].after.clone().or_else(|| if index == 0 { self.known.clone() } else { Some(self.edits[index - 1].before.clone()) })?;
         read_blob_in(&self.root, &self.document, &hash)
     }
 

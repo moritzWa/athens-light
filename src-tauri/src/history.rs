@@ -15,6 +15,20 @@ use tauri_plugin_dialog::DialogExt;
 // The frontend decides what to keep; this only stores and fetches.
 const INDEX: &str = "index.json";
 
+// Bounded local diagnostics for worker failures in signed builds, where there is no browser console.
+#[tauri::command]
+pub fn history_diagnostic(app: AppHandle, message: String) -> Result<(), String> {
+    use std::io::Write;
+    let path = root(&app)?.join("worker-errors.log");
+    if fs::metadata(&path).map(|m| m.len() > 8192).unwrap_or(false) {
+        let _ = fs::remove_file(&path);
+    }
+    fs::create_dir_all(path.parent().ok_or("No history folder")?).map_err(|e| e.to_string())?;
+    let mut file = fs::OpenOptions::new().create(true).append(true).open(path).map_err(|e| e.to_string())?;
+    let message: String = message.chars().take(1000).collect();
+    writeln!(file, "{message}").map_err(|e| e.to_string())
+}
+
 fn root(app: &AppHandle) -> Result<PathBuf, String> {
     app.path()
         .app_data_dir()

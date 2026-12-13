@@ -5,13 +5,13 @@ const T = 1_800_000_000_000;
 
 test("a write starts an edit that holds the text from before it", () => {
   const index = recordWrite(emptyIndex(), "a", "b", T);
-  expect(index).toEqual({ version: 1, known: "b", entries: [{ at: T, last: T, before: "a" }] });
+  expect(index).toEqual({ version: 1, known: "b", entries: [{ at: T, last: T, before: "a", after: "b" }] });
 });
 
 test("writes close together extend one edit and keep its first baseline", () => {
   let index = recordWrite(emptyIndex(), "a", "b", T);
   index = recordWrite(index, "b", "c", T + QUIET_MS - 1);
-  expect(index.entries).toEqual([{ at: T, last: T + QUIET_MS - 1, before: "a" }]);
+  expect(index.entries).toEqual([{ at: T, last: T + QUIET_MS - 1, before: "a", after: "c", summary: undefined }]);
   expect(index.known).toBe("c");
   index = recordWrite(index, "c", "d", T + 2 * QUIET_MS);
   expect(index.entries.map(e => e.before)).toEqual(["c", "a"]);
@@ -49,12 +49,12 @@ test("opening a file that changed while the app was closed records that edit", (
   expect(recordOpen(first, "a", T + 5, T + 5)).toBe(first);
   const changed = recordOpen(first, "b", T + 1000, T + 2000);
   expect(changed.known).toBe("b");
-  expect(changed.entries).toEqual([{ at: T + 1000, last: T + 1000, before: "a" }]);
+  expect(changed.entries).toEqual([{ at: T + 1000, last: T + 1000, before: "a", after: "b" }]);
 });
 
 test("every text the index needs is kept, and no other", () => {
   const index = recordWrite(recordWrite(emptyIndex(), "a", "b", T), "c", "d", T + 3 * QUIET_MS);
-  expect(referenced(index).sort()).toEqual(["a", "c", "d"]);
+  expect(referenced(index).sort()).toEqual(["a", "b", "c", "d"]);
 });
 
 test("a damaged index starts empty", () => {
@@ -62,7 +62,7 @@ test("a damaged index starts empty", () => {
   expect(parseIndex('{"version":1,"known":"k","entries":[{"at":1,"last":2,"before":"b"},{"nope":true}]}')).toEqual({
     version: 1,
     known: "k",
-    entries: [{ at: 1, last: 2, before: "b" }],
+    entries: [{ at: 1, last: 2, before: "b", after: "k" }],
   });
 });
 
@@ -88,7 +88,7 @@ test("an edit and its baseline text survive a new session", async () => {
 
   const second = createHistory(backend, () => clock + 3_600_000);
   await second.load();
-  expect(second.entries()).toEqual([{ at: T, last: T, before: await sha256("one") }]);
+  expect(second.entries()).toEqual([{ at: T, last: T, before: await sha256("one"), after: await sha256("two") }]);
   expect(await second.text(second.entries()[0].before)).toBe("one");
   // Only the baseline and the known text are kept.
   expect([...state.blobs.values()].sort()).toEqual(["one", "two"]);
@@ -111,7 +111,7 @@ test("a change made while the app was closed becomes an edit on the next open", 
   await createHistory(backend, () => T).opened("one", T);
   const later = createHistory(backend, () => T + 10_000);
   await later.opened("one changed elsewhere", T + 5000);
-  expect(later.entries()).toEqual([{ at: T + 5000, last: T + 5000, before: await sha256("one") }]);
+  expect(later.entries()).toEqual([{ at: T + 5000, last: T + 5000, before: await sha256("one"), after: await sha256("one changed elsewhere") }]);
   expect(await later.text(later.entries()[0].before)).toBe("one");
 });
 
@@ -123,7 +123,7 @@ test("writes while the file is still new are its first version, not an edit", as
   expect(session.entries()).toEqual([]);
   const later = createHistory({ ...backend, created: async () => T - CREATION_MS - 1 }, () => T + 2000);
   await later.wrote("two", "three");
-  expect(later.entries()).toEqual([{ at: T + 2000, last: T + 2000, before: await sha256("two") }]);
+  expect(later.entries()).toEqual([{ at: T + 2000, last: T + 2000, before: await sha256("two"), after: await sha256("three") }]);
 });
 
 test("the user's own text is still kept when the file is new", async () => {

@@ -155,10 +155,10 @@ try {
   await page.evaluate(({ file, id }) => localStorage.setItem("history-names:" + file, JSON.stringify({ [id]: { name: "Rewrote the opening, by agent", by: "opencode" } })), { file, id: ids[1] });
   await more.click();
   const rows = page.locator("#changes-menu button[role=menuitemradio]");
-  await rows.nth(1).locator(".changes-stat").getByText("+9").waitFor();
+  await rows.nth(1).locator(".changes-stat").getByText("+5").waitFor();
   assert.equal(await rows.count(), 2);
   assert.match((await rows.nth(0).locator(".changes-stat").textContent())!, /\+3\s*−0/);
-  assert.match((await rows.nth(1).locator(".changes-stat").textContent())!, /\+9\s*−6/);
+  assert.match((await rows.nth(1).locator(".changes-stat").textContent())!, /\+5\s*−6/);
   assert.equal(await rows.nth(0).getAttribute("aria-checked"), "true");
 
   // Edits get a name. Without a model it says how many words went and came; the model's name is kept.
@@ -171,7 +171,15 @@ try {
   assert.equal(await page.locator("#changes-menu .changes-name").nth(1).getAttribute("title"), "Named by opencode");
   assert.equal((await state(page)).titleRequests.length, 1, "the model was asked about an edit that has an explicit name");
   await page.keyboard.press("Escape");
-  await page.evaluate(() => { (window as any).__fixture.titleReply = "Added acquisition stories"; });
+  await page.addInitScript(() => { const wait = setInterval(() => { if ((window as any).__fixture) { (window as any).__fixture.titleReply = "Added acquisition stories"; clearInterval(wait); } }, 1); });
+  await page.evaluate(file => {
+    const key = "history-index:" + file;
+    const index = JSON.parse(localStorage.getItem(key)!);
+    for (const e of index.entries) if (e.summary) delete e.summary.nameRetryAt;
+    localStorage.setItem(key, JSON.stringify(index));
+  }, file);
+  await page.reload();
+  await button(page).waitFor();
   await more.click();
   await page.waitForFunction(() => document.querySelector("#changes-menu .changes-name")?.textContent === "Added acquisition stories");
   await named();

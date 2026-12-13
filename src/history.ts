@@ -10,7 +10,8 @@ export const RETENTION_MS = 30 * 24 * 60 * 60_000;
 export const CREATION_MS = 15 * 60_000;
 
 /** The text before an edit (a hash into the store), when the edit began, and when it last wrote. The title is a short name for the edit, made when it had last written at `titleLast`. */
-export type Entry = { at: number; last: number; before: string; title?: string; titleLast?: number };
+export type EditSummary = { after: string; added: number; deleted: number; fallback: string; nameRetryAt?: number };
+export type Entry = { at: number; last: number; before: string; after?: string; title?: string; titleLast?: number; summary?: EditSummary };
 /** A text of the user's own that an outside write replaced or merged into, kept so it can always be recovered. */
 export type Kept = { at: number; hash: string };
 /** known: the text the app last saw on disk, to notice changes made while the app was closed. Newest entry first. */
@@ -22,6 +23,9 @@ export type ExplicitName = { name: string; by: string };
 /** The id of an edit: when it began and the first characters of the text it started from. Later writes joining the edit change neither. The same formula is in history.rs. */
 export const entryId = (e: Pick<Entry, "at" | "before">) => Math.max(0, Math.trunc(e.at)).toString(36) + "-" + e.before.slice(0, 8);
 
+function validSummary(s: any): s is EditSummary {
+  return typeof s?.after === "string" && Number.isSafeInteger(s?.added) && s.added >= 0 && Number.isSafeInteger(s?.deleted) && s.deleted >= 0 && typeof s?.fallback === "string";
+}
 export const emptyIndex = (): Index => ({ version: 1, known: null, entries: [] });
 
 export function parseIndex(json: unknown): Index {
@@ -35,8 +39,12 @@ export function parseIndex(json: unknown): Index {
         at: e.at,
         last: e.last,
         before: e.before,
+        ...(typeof e.after === "string" ? { after: e.after } : {}),
+        ...(validSummary(e.summary) ? { summary: e.summary } : {}),
         ...(typeof e.title === "string" && typeof e.titleLast === "number" ? { title: e.title, titleLast: e.titleLast } : {}),
       }));
+    // Freeze legacy result snapshots before known changes on the next save.
+    entries.forEach((e, i) => { e.after ??= i ? entries[i - 1].before : typeof data.known === "string" ? data.known : undefined; });
     const kept: Kept[] = Array.isArray(data.kept) ? data.kept.filter((k: any) => typeof k?.at === "number" && typeof k?.hash === "string") : [];
     return { version: 1, known: typeof data.known === "string" ? data.known : null, entries, ...(kept.length ? { kept } : {}) };
   } catch {
@@ -54,7 +62,7 @@ export function trim(index: Index, now: number): Index {
 
 /** Every text the index points at. */
 export const referenced = (index: Index): string[] => [
-  ...new Set([...(index.known ? [index.known] : []), ...index.entries.map(e => e.before), ...(index.kept ?? []).map(k => k.hash)]),
+  ...new Set([...(index.known ? [index.known] : []), ...index.entries.flatMap(e => e.after ? [e.before, e.after] : [e.before]), ...(index.kept ?? []).map(k => k.hash)]),
 ];
 
 /**
@@ -66,7 +74,9 @@ export function recordWrite(index: Index, before: string, after: string, now: nu
   if (before === after) return { ...index, known: after };
   const [newest, ...older] = index.entries;
   const entries =
-    newest && !own && now - newest.last < QUIET_MS ? [{ ...newest, last: now }, ...older] : [{ at: now, last: now, before }, ...index.entries];
+    newest && !own && now - newest.last < QUIET_MS
+      ? [{ ...newest, last: now, after, summary: undefined }, ...older]
+      : [{ at: now, last: now, before, after }, ...index.entries];
   return trim({ ...index, known: after, entries }, now);
 }
 
@@ -85,7 +95,7 @@ export function recordKept(index: Index, hash: string, now: number): Index {
 export function recordOpen(index: Index, current: string, modified: number, now: number): Index {
   if (index.known === current) return index;
   if (index.known === null) return { ...index, known: current };
-  const entries = [{ at: modified, last: modified, before: index.known }, ...index.entries].sort((a, b) => b.at - a.at);
+  const entries = [{ at: modified, last: modified, before: index.known, after: current }, ...index.entries].sort((a, b) => b.at - a.at);
   return trim({ ...index, known: current, entries }, Math.max(modified, now));
 }
 
@@ -165,6 +175,11 @@ export function createHistory(backend: HistoryBackend, now: () => number = () =>
     /** The edit that began at `at` is called `title`. */
     async title(at: number, last: number, title: string) {
       await update(current => recordTitle(current, at, last, title));
+    },
+    /** Save background results only if this is still the same edit and resulting snapshot. */
+    async summarize(id: string, summary: EditSummary, title?: string) {
+      await update(current => ({ ...current, entries: current.entries.map(e => entryId(e) === id && e.after === summary.after
+        ? { ...e, summary, ...(title ? { title, titleLast: e.last } : {}) } : e) }));
     },
     /** The explicit names of the edits, by edit id; an edit nobody named is not in the map. */
     async names(): Promise<Map<string, ExplicitName>> {
